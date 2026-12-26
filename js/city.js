@@ -1,0 +1,630 @@
+// Builds the static city: ground, roads, sidewalks, buildings, landmarks, trees, signs.
+// Static geometry is merged per 100 m chunk (3 meshes per chunk) so frustum culling keeps draw calls low.
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { R, rng, mat, Batch, bake, merge, segDist, clamp, blobGeo, TAU } from './util.js';
+import { NODES, SEGS, GRAPH, ROADS, AREAS, LANDMARKS, LAKE, ORANGE_STALLS, CHAI, METRO, METRO_STATIONS, WORLD, nodeWidth, nearestRoad, areaAt, inLake } from './map.js';
+import { facadeAtlas, roadTexture, groundTexture, pavingTexture, SignAtlas, textPlate } from './textures.js';
+
+// ---------------- colliders ----------------
+export class Colliders {
+  constructor() { this.cell = 20; this.grid = new Map(); this.boxes = []; this.circles = []; }
+  key(i, j) { return i * 1000 + j; }
+  insert(o, x0, z0, x1, z1) {
+    const c = this.cell;
+    for (let i = Math.floor(x0 / c); i <= Math.floor(x1 / c); i++) for (let j = Math.floor(z0 / c); j <= Math.floor(z1 / c); j++) {
+      const k = this.key(i, j); let a = this.grid.get(k); if (!a) this.grid.set(k, a = []); a.push(o);
+    }
+  }
+  addBox(x, z, hw, hd, ang, h = 10, tag = 'b') {
+    const o = { t: 0, x, z, hw, hd, ang, c: Math.cos(ang), s: Math.sin(ang), h, tag };
+    const r = Math.hypot(hw, hd); this.boxes.push(o); this.insert(o, x - r, z - r, x + r, z + r); return o;
+  }
+  addCircle(x, z, r, h = 3, tag = 'c') { const o = { t: 1, x, z, r, h, tag }; this.circles.push(o); this.insert(o, x - r, z - r, x + r, z + r); return o; }
+  near(x, z, r) {
+    const c = this.cell, out = this._near || (this._near = []); out.length = 0; const seen = this._seen || (this._seen = new Set()); seen.clear();
+    for (let i = Math.floor((x - r) / c); i <= Math.floor((x + r) / c); i++) for (let j = Math.floor((z - r) / c); j <= Math.floor((z + r) / c); j++) {
+      const a = this.grid.get(this.key(i, j)); if (a) for (const o of a) if (!seen.has(o)) { seen.add(o); out.push(o); }
+    }
+    return out;
+  }
+  // overlap test for a new box (used during generation)
+  boxFree(x, z, hw, hd, ang, pad = 0.5) {
+    const r = Math.hypot(hw, hd) + pad;
+    for (const o of this.near(x, z, r + 30)) {
+      if (o.t === 1) { if (Math.hypot(o.x - x, o.z - z) < o.r + r * 0.8) return false; continue; }
+      if (obbOverlap(x, z, hw + pad, hd + pad, ang, o)) return false;
+    }
+    return true;
+  }
+  // resolve a circle against everything; returns {x,z,hit,nx,nz}
+  resolve(x, z, r, out = { x: 0, z: 0, hit: false, nx: 0, nz: 0, obj: null }) {
+    out.hit = false; out.nx = 0; out.nz = 0; out.obj = null;
+    for (let it = 0; it < 2; it++) for (const o of this.near(x, z, r + 2)) {
+      if (o.t === 1) {
+        const dx = x - o.x, dz = z - o.z, d = Math.hypot(dx, dz), m = o.r + r;
+        if (d < m && d > 1e-6) { x = o.x + dx / d * m; z = o.z + dz / d * m; out.hit = true; out.nx = dx / d; out.nz = dz / d; out.obj = o; }
+      } else {
+        // to local
+        const dx = x - o.x, dz = z - o.z; const lx = dx * o.c + dz * o.s, lz = -dx * o.s + dz * o.c;
+        const qx = clamp(lx, -o.hw, o.hw), qz = clamp(lz, -o.hd, o.hd);
+        let ex = lx - qx, ez = lz - qz, d = Math.hypot(ex, ez);
+        if (d < r) {
+          let nlx, nlz;
+          if (d > 1e-6) { nlx = ex / d; nlz = ez / d; } else { // inside: push out the shortest axis
+            const px = o.hw - Math.abs(lx), pz = o.hd - Math.abs(lz);
+            if (px < pz) { nlx = Math.sign(lx) || 1; nlz = 0; d = -px; } else { nlx = 0; nlz = Math.sign(lz) || 1; d = -pz; }
+            ex = nlx * d; ez = nlz * d;
+          }
+          const push = r - d; const nx = nlx * o.c - nlz * o.s, nz = nlx * o.s + nlz * o.c;
+          x += nx * push; z += nz * push; out.hit = true; out.nx = nx; out.nz = nz; out.obj = o;
+        }
+      }
+    }
+    // lake
+    if (inLake(x, z, r)) { const dx = (x - LAKE.x) / (LAKE.rx + r), dz = (z - LAKE.z) / (LAKE.rz + r); const k = 1 / Math.hypot(dx, dz); const nx = x, nz = z; x = LAKE.x + dx * k * (LAKE.rx + r) * 1.001; z = LAKE.z + dz * k * (LAKE.rz + r) * 1.001; const l = Math.hypot(x - nx, z - nz) || 1; out.hit = true; out.nx = (x - nx) / l; out.nz = (z - nz) / l; }
+    // world bounds
+    const W = WORLD - 2; if (x < -W) { x = -W; out.hit = true; out.nx = 1; out.nz = 0; } if (x > W) { x = W; out.hit = true; out.nx = -1; out.nz = 0; } if (z < -W) { z = -W; out.hit = true; out.nz = 1; out.nx = 0; } if (z > W) { z = W; out.hit = true; out.nz = -1; out.nx = 0; }
+    out.x = x; out.z = z; return out;
+  }
+  pointBlocked(x, z, y = 1.5) {
+    for (const o of this.near(x, z, 1)) {
+      if (o.h < y) continue;
+      if (o.t === 1) { if (Math.hypot(x - o.x, z - o.z) < o.r) return true; continue; }
+      const dx = x - o.x, dz = z - o.z; const lx = dx * o.c + dz * o.s, lz = -dx * o.s + dz * o.c;
+      if (Math.abs(lx) < o.hw && Math.abs(lz) < o.hd) return true;
+    }
+    return false;
+  }
+  // line of sight in XZ at height y (step marching)
+  los(x0, z0, x1, z1, y = 1.6, step = 2.5) {
+    const d = Math.hypot(x1 - x0, z1 - z0); const n = Math.ceil(d / step);
+    for (let i = 1; i < n; i++) { const t = i / n; if (this.pointBlocked(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, y)) return false; }
+    return true;
+  }
+  // first blocked fraction along a segment (for camera)
+  firstHit(x0, z0, x1, z1, y, step = 0.5) {
+    const d = Math.hypot(x1 - x0, z1 - z0); const n = Math.max(1, Math.ceil(d / step));
+    for (let i = 1; i <= n; i++) { const t = i / n; if (this.pointBlocked(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, y)) return (i - 1) / n; }
+    return 1;
+  }
+}
+function obbOverlap(x, z, hw, hd, ang, o) {
+  // SAT on 4 axes
+  const a = [Math.cos(ang), Math.sin(ang)], b = [o.c, o.s];
+  const axes = [[a[0], a[1]], [-a[1], a[0]], [b[0], b[1]], [-b[1], b[0]]];
+  const dx = o.x - x, dz = o.z - z;
+  for (const [ax, az] of axes) {
+    const ra = hw * Math.abs(a[0] * ax + a[1] * az) + hd * Math.abs(-a[1] * ax + a[0] * az);
+    const rb = o.hw * Math.abs(b[0] * ax + b[1] * az) + o.hd * Math.abs(-b[1] * ax + b[0] * az);
+    if (Math.abs(dx * ax + dz * az) > ra + rb) return false;
+  }
+  return true;
+}
+
+// ---------------- materials ----------------
+function buildingMaterial(atlas) {
+  const m = new THREE.MeshLambertMaterial({ map: atlas });
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 color; attribute vec2 aoff; varying vec3 vTint; varying vec2 vAoff;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTint = color; vAoff = aoff;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vTint; varying vec2 vAoff;')
+      .replace('#include <map_fragment>', `
+        vec2 fu = fract(vMapUv);
+        vec2 cuv = vAoff + 0.5 * (0.012 + fu * 0.976);
+        vec4 texelColor = textureGrad(map, cuv, dFdx(vMapUv) * 0.49, dFdy(vMapUv) * 0.49);
+        float wall = step(0.75, texelColor.a);
+        diffuseColor.rgb *= mix(texelColor.rgb, texelColor.rgb * vTint, wall);
+      `);
+  };
+  m.customProgramCacheKey = () => 'bldg1';
+  return m;
+}
+
+const AO = { res: [0, 0.5], office: [0.5, 0.5], shop: [0, 0], plain: [0.5, 0] };
+const PASTEL = ['#ffd9b3', '#fbe7a1', '#cfe8d0', '#bfe0f0', '#f6c6c0', '#e5d4f2', '#fff1dc', '#f7d0a1', '#d8ecb8', '#f2b8a2', '#cde1f7', '#ffe7c4'];
+const SHOPS = [['Orange City Sweets', '#e8591a'], ['Santra Juice Centre', '#ff8f2e'], ['Tarri Poha Corner', '#c0392b'], ['Saoji Bhojnalaya', '#8e2d1e'], ['Mobile Point', '#1d6fb8'], ['Gupta Cloth Store', '#7b3fa0'], ['Chai Tapri', '#2f6b3a'], ['Sitabuldi Electronics', '#155e75'], ['Laxmi Jewellers', '#b8860b'], ['Kapda Bazaar', '#a0306a'], ['Shree Medicals', '#16824a'], ['Vada Pav House', '#d35400'], ['Book Depot', '#34495e'], ['Shoe Palace', '#9b2335'], ['Photo Studio', '#2c3e50'], ['Pan Bhandar', '#228b22'], ['Kirana Store', '#b03a2e'], ['Cyber Cafe', '#1f618d']];
+
+// rounded-rect outline edges -> wall strips with per-face UVs
+function wallGeo(w, d, r, y0, y1, vPer, bayW = 3.5) {
+  const pos = [], nor = [], uv = [], idx = [];
+  const hw = w / 2, hd = d / 2; r = Math.min(r, hw - 0.2, hd - 0.2);
+  const seg = 3;
+  const v0 = y0 / vPer, v1 = y1 / vPer;
+  const strip = (pts) => { // pts: [x,z,nx,nz,u]
+    const base = pos.length / 3;
+    for (const p of pts) { pos.push(p[0], y0, p[1], p[0], y1, p[1]); nor.push(p[2], 0, p[3], p[2], 0, p[3]); uv.push(p[4], v0, p[4], v1); }
+    for (let i = 0; i < pts.length - 1; i++) { const a = base + i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+  };
+  // faces: front (+z), right (+x), back (-z), left (-x) going counter-clockwise seen from above
+  const faces = [
+    { a: [-hw + r, hd], b: [hw - r, hd], n: [0, 1] },
+    { a: [hw, hd - r], b: [hw, -hd + r], n: [1, 0] },
+    { a: [hw - r, -hd], b: [-hw + r, -hd], n: [0, -1] },
+    { a: [-hw, -hd + r], b: [-hw, hd - r], n: [-1, 0] },
+  ];
+  const corners = [[hw - r, hd - r, Math.PI / 2, 0], [hw - r, -hd + r, 0, -Math.PI / 2], [-hw + r, -hd + r, -Math.PI / 2, -Math.PI], [-hw + r, hd - r, Math.PI, Math.PI / 2]];
+  for (let f = 0; f < 4; f++) {
+    const F = faces[f]; const len = Math.hypot(F.b[0] - F.a[0], F.b[1] - F.a[1]); const bays = Math.max(1, Math.round(len / bayW));
+    strip([[F.a[0], F.a[1], F.n[0], F.n[1], 0], [F.b[0], F.b[1], F.n[0], F.n[1], bays]]);
+    const [cx, cz, a0, a1] = corners[f]; const pts = [];
+    for (let i = 0; i <= seg; i++) { const a = a0 + (a1 - a0) * i / seg; const nx = Math.cos(a), nz = Math.sin(a); pts.push([cx + nx * r, cz + nz * r, nx, nz, 0.02 + 0.12 * i / seg]); }
+    strip(pts);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+  return g;
+}
+function capGeo(w, d, r, y) {
+  const s = new THREE.Shape(); const hw = w / 2, hd = d / 2; r = Math.min(r, hw - 0.2, hd - 0.2);
+  s.moveTo(-hw + r, -hd); s.lineTo(hw - r, -hd); s.quadraticCurveTo(hw, -hd, hw, -hd + r); s.lineTo(hw, hd - r); s.quadraticCurveTo(hw, hd, hw - r, hd); s.lineTo(-hw + r, hd); s.quadraticCurveTo(-hw, hd, -hw, hd - r); s.lineTo(-hw, -hd + r); s.quadraticCurveTo(-hw, -hd, -hw + r, -hd);
+  const g = new THREE.ShapeGeometry(s, 2); g.rotateX(Math.PI / 2); g.translate(0, y, 0);
+  // ShapeGeometry after rotateX(+PI/2) faces down; flip
+  const idx = g.index.array; for (let i = 0; i < idx.length; i += 3) { const t = idx[i]; idx[i] = idx[i + 2]; idx[i + 2] = t; }
+  const n = g.attributes.normal; for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0);
+  const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.3 + (uv.getX(i) * 0.01 % 0.4), 0.3);
+  return g;
+}
+
+// shared primitive geometries
+const G = {
+  box: new THREE.BoxGeometry(1, 1, 1),
+  rbox: new RoundedBoxGeometry(1, 1, 1, 1, 0.12),
+  cyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 10),
+  cylLo: new THREE.CylinderGeometry(0.5, 0.5, 1, 6),
+  cyl6: new THREE.CylinderGeometry(0.5, 0.5, 1, 7),
+  cone: new THREE.ConeGeometry(0.5, 1, 12),
+  sph: new THREE.SphereGeometry(0.5, 10, 8),
+  sphLo: new THREE.SphereGeometry(0.5, 7, 5),
+  trunk: new THREE.CylinderGeometry(0.16, 0.3, 1, 6, 1, true),
+};
+const CROWNS = [0, 1, 2].map(i => { const b = new Batch(); b.add(blobGeo(1.55, 1, 11 + i, 0.2), mat(0, 0, 0)); b.add(blobGeo(1.15, 1, 21 + i, 0.2), mat(0.95, -0.2, 0.3)); b.add(blobGeo(1.1, 1, 31 + i, 0.2), mat(-0.8, 0.1, -0.6)); const g = b.build(); g.deleteAttribute('color'); return g; });
+
+export class City {
+  constructor(scene, quality) {
+    this.scene = scene; this.col = new Colliders(); this.chunks = new Map(); this.buildings = []; this.trees = []; this.lampSpots = [];
+    this.group = new THREE.Group(); scene.add(this.group); this.R = rng(2024); this.anims = [];
+  }
+  chunk(x, z) {
+    const i = Math.floor((x + WORLD) / 100), j = Math.floor((z + WORLD) / 100), k = i * 100 + j;
+    let c = this.chunks.get(k); if (!c) this.chunks.set(k, c = { b: new Batch(), p: new Batch(), s: new Batch() }); return c;
+  }
+  async build(progress = () => { }) {
+    const step = async (msg, p) => { progress(msg, p); await new Promise(r => setTimeout(r, 0)); };
+    this.atlas = facadeAtlas(); this.signs = new SignAtlas();
+    this.mat = {
+      bldg: buildingMaterial(this.atlas),
+      props: new THREE.MeshLambertMaterial({ vertexColors: true }),
+      road: new THREE.MeshLambertMaterial({ map: roadTexture() }),
+      ground: new THREE.MeshLambertMaterial({ map: groundTexture() }),
+      pave: new THREE.MeshLambertMaterial({ map: pavingTexture(), vertexColors: true }),
+    };
+    this.mat.ground.map.repeat.set(60, 60);
+    await step('Laying roads', 0.1); this.buildGround(); this.buildRoads();
+    await step('Raising landmarks', 0.25); this.buildLandmarks();
+    await step('Building Sitabuldi and friends', 0.4); this.buildBuildings();
+    await step('Planting neem trees', 0.65); this.buildTrees(); this.buildSigns(); this.buildStalls(); this.buildChai(); this.buildMetro(); this.buildMarket();
+    await step('Painting signboards', 0.8);
+    const signTex = this.signs.texture();
+    this.mat.sign = new THREE.MeshLambertMaterial({ map: signTex, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: 0.35 });
+    await step('Merging the city', 0.9); this.finish();
+  }
+  finish() {
+    for (const [k, c] of this.chunks) {
+      const add = (batch, material, name) => {
+        if (!batch.parts.length) return; const g = batch.build(); const m = new THREE.Mesh(g, material); m.name = name; m.matrixAutoUpdate = false; m.updateMatrix(); m.castShadow = name !== 's'; m.receiveShadow = true; this.group.add(m); (this.staticMeshes || (this.staticMeshes = [])).push(m);
+      };
+      add(c.b, this.mat.bldg, 'b'); add(c.p, this.mat.props, 'p'); add(c.s, this.mat.sign, 's');
+    }
+    this.chunks.clear();
+  }
+  setShadows(on) { for (const m of this.staticMeshes) m.castShadow = on && m.name !== 's'; }
+
+  buildGround() {
+    const g = new THREE.PlaneGeometry(WORLD * 2.6, WORLD * 2.6); g.rotateX(-Math.PI / 2);
+    const m = new THREE.Mesh(g, this.mat.ground); m.receiveShadow = true; m.name = 'ground'; this.group.add(m);
+    // perimeter tree wall
+    for (let i = 0; i < 4; i++) for (let t = -WORLD; t <= WORLD; t += 14) {
+      const e = WORLD + 6 + this.R() * 10; const [x, z] = [[t, -e], [e, t], [t, e], [-e, t]][i]; this.tree(x, z, 1.4 + this.R() * 0.6, false);
+    }
+  }
+  buildRoads() {
+    const rb = new Batch(), sb = this.sideBatch = new Batch();
+    for (const s of SEGS) {
+      const g = new THREE.PlaneGeometry(s.w, s.len, 1, 1); g.rotateX(-Math.PI / 2);
+      const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i), uv.getY(i) * s.len / 14);
+      const ang = Math.atan2(s.dx, s.dz);
+      rb.add(g, mat((s.ax + s.bx) / 2, 0.03, (s.az + s.bz) / 2, 0, ang, 0));
+      // sidewalks
+      const ta = this.clear(s.a) , tb = this.clear(s.b); const L = s.len - ta - tb;
+      if (L > 2) for (const side of [-1, 1]) {
+        const off = s.w / 2 + 1.6; const nx = s.dz * side, nz = -s.dx * side; const mid = ta + L / 2;
+        const cx = s.ax + s.dx * mid + nx * off, cz = s.az + s.dz * mid + nz * off;
+        sb.add(G.box, mat(cx, 0.08, cz, 0, ang, 0, 3.2, 0.16, L), '#d7cfc2');
+        sb.add(G.box, mat(cx - nx * 1.55, 0.09, cz - nz * 1.55, 0, ang, 0, 0.22, 0.2, L), '#ece6da');
+        // lamps every 34 m on outer edge
+        for (let t = ta + 6; t < s.len - tb - 4; t += 34) this.lampSpots.push([s.ax + s.dx * t + nx * (s.w / 2 + 0.5), s.az + s.dz * t + nz * (s.w / 2 + 0.5), Math.atan2(-nx, -nz), side]);
+        // trees along outer edge of sidewalk
+        for (let t = ta + 14; t < s.len - tb - 6; t += 22 + this.R() * 10) this.treeSpots = (this.treeSpots || []).concat([[s.ax + s.dx * t + nx * (s.w / 2 + 3.9), s.az + s.dz * t + nz * (s.w / 2 + 3.9)]]);
+      }
+    }
+    for (const k in NODES) {
+      if (GRAPH[k].length < 2) continue;
+      const r = nodeWidth(k) / 2 + 1.2; const g = new THREE.CircleGeometry(r, 28); g.rotateX(-Math.PI / 2);
+      const uv = g.attributes.uv; const p = g.attributes.position; const [x, z] = NODES[k];
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.22 + 0.2 * (p.getX(i) / r * 0.5 + 0.5), (p.getZ(i) + z) / 14);
+      rb.add(g, mat(x, 0.05, z));
+    }
+    // zebra crossings around busy junctions
+    for (const k of ['Z0', 'W1', 'W2', 'A1', 'C1', 'K1', 'D1', 'S1']) for (const e of GRAPH[k]) {
+      const s = e.seg; const fromA = s.a === k; const dx = fromA ? s.dx : -s.dx, dz = fromA ? s.dz : -s.dz; const [x, z] = NODES[k];
+      const d = nodeWidth(k) / 2 + 3; const ang = Math.atan2(dx, dz); const px = -dz, pz = dx;
+      for (let i = -s.w / 2 + 1; i < s.w / 2 - 0.5; i += 1.4) sb.add(G.box, mat(x + dx * d + px * i, 0.06, z + dz * d + pz * i, 0, ang, 0, 0.7, 0.02, 3), '#f6f3ea');
+    }
+    const rg = rb.build(); const rm = new THREE.Mesh(rg, this.mat.road); rm.receiveShadow = true; rm.name = 'roads'; this.group.add(rm);
+    rm.material.polygonOffset = true; rm.material.polygonOffsetFactor = -1; rm.material.polygonOffsetUnits = -2;
+    const sm = new THREE.Mesh(sb.build(), this.mat.props); sm.receiveShadow = true; sm.name = 'sidewalks'; this.group.add(sm);
+    // lamps (merged into chunks)
+    for (const [x, z, ang] of this.lampSpots) {
+      const c = this.chunk(x, z).p; const ox = Math.sin(ang) * 1.3, oz = Math.cos(ang) * 1.3;
+      c.add(G.cylLo, mat(x, 3.5, z, 0, 0, 0, 0.16, 7, 0.16), '#4a5560');
+      c.add(G.cylLo, mat(x, 0.25, z, 0, 0, 0, 0.36, 0.5, 0.36), '#3b444c');
+      c.add(G.box, mat(x + ox * 0.5, 6.95, z + oz * 0.5, 0, ang, 0, 0.12, 0.12, 1.4), '#4a5560');
+      c.add(G.box, mat(x + ox, 6.85, z + oz, 0, ang, 0, 0.45, 0.2, 0.75), '#fff4d0');
+      this.col.addCircle(x, z, 0.25, 7, 'lamp');
+    }
+  }
+  clear(k) { return GRAPH[k].length > 1 ? nodeWidth(k) / 2 + 3.5 : 0; }
+
+  roadClear(x, z, margin) { for (const s of SEGS) if (segDist(x, z, s.ax, s.az, s.bx, s.bz).d < s.w / 2 + margin) return false; return true; }
+  landmarkClear(x, z, r) { for (const k in LANDMARKS) { const L = LANDMARKS[k]; if (Math.hypot(x - L.x, z - L.z) < L.r + r) return false; } for (const [sx, sz] of ORANGE_STALLS.concat(CHAI)) if (Math.hypot(x - sx, z - sz) < r + 3) return false; return !inLake(x, z, r + 10); }
+  rectClear(cx, cz, hw, hd, ang, margin) {
+    const c = Math.cos(ang), s = Math.sin(ang);
+    for (const [a, b] of [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const lx = a * hw, lz = b * hd; const x = cx + lx * c - lz * s, z = cz + lx * s + lz * c;
+      if (!this.roadClear(x, z, margin)) return false;
+      if (Math.abs(x) > WORLD - 6 || Math.abs(z) > WORLD - 6) return false;
+    }
+    return true;
+  }
+  areaStyle(x, z) {
+    const a = areaAt(x, z); const n = a ? a[0] : '';
+    if (n === 'Sitabuldi' || n === 'Zero Mile') return { floors: [3, 6], shop: 0.85, office: 0.08, bung: 0, w: [8, 14] };
+    if (n === 'Civil Lines') return { floors: [1, 3], shop: 0, office: 0.18, bung: 0.55, w: [12, 20] };
+    if (n === 'Sadar') return { floors: [2, 6], shop: 0.5, office: 0.15, bung: 0.05, w: [9, 16] };
+    if (n === 'Dharampeth') return { floors: [2, 5], shop: 0.45, office: 0.06, bung: 0.15, w: [9, 15] };
+    if (n === 'Dhantoli' || n === 'Ramdaspeth') return { floors: [2, 5], shop: 0.3, office: 0.2, bung: 0.15, w: [10, 16] };
+    if (n === 'Nagpur Railway Station') return { floors: [2, 4], shop: 0.7, office: 0, bung: 0, w: [8, 13] };
+    return { floors: [1, 4], shop: 0.25, office: 0.1, bung: 0.3, w: [10, 18] };
+  }
+  buildBuildings() {
+    const R = this.R;
+    // pass 1: frontage along roads
+    for (const s of SEGS) for (const side of [-1, 1]) {
+      const nx = s.dz * side, nz = -s.dx * side; const ang = Math.atan2(nx, nz); // front (+z local) faces road
+      let t = this.clear(s.a) + 2;
+      while (t < s.len - this.clear(s.b) - 4) {
+        const st = this.areaStyle(s.ax + s.dx * t, s.az + s.dz * t);
+        const w = R.range(st.w[0], st.w[1]), d = R.range(10, 17); const set = s.w / 2 + 3.4 + R.range(0.2, 1.5) + (st.bung > R() ? 4 : 0);
+        const tc = t + w / 2; const cx = s.ax + s.dx * tc + nx * (set + d / 2), cz = s.az + s.dz * tc + nz * (set + d / 2);
+        // building local +z faces the road: road is at -n from building, so local front axis = -n
+        const a = Math.atan2(-nx, -nz);
+        if (R() > 0.08 && this.rectClear(cx, cz, w / 2, d / 2, -a, 3.1) && this.landmarkClear(cx, cz, Math.max(w, d) / 2) && this.col.boxFree(cx, cz, w / 2, d / 2, -a, 0.6)) this.building(cx, cz, w, d, a, st);
+        t += w + R.range(0.8, 3.5);
+      }
+    }
+    // pass 2: back lots
+    for (let x = -WORLD + 20; x < WORLD - 20; x += 24) for (let z = -WORLD + 20; z < WORLD - 20; z += 24) {
+      const cx = x + R.range(-6, 6), cz = z + R.range(-6, 6); const nr = nearestRoad(cx, cz); if (nr.d > 120) continue;
+      const st = this.areaStyle(cx, cz); if (R() < 0.25) continue;
+      const w = R.range(st.w[0], st.w[1] + 2), d = R.range(10, 16); const a = Math.atan2(nr.seg.dx, nr.seg.dz) + (R() < 0.5 ? 0 : Math.PI / 2);
+      if (this.rectClear(cx, cz, w / 2, d / 2, -a, 6) && this.landmarkClear(cx, cz, Math.max(w, d) / 2) && this.col.boxFree(cx, cz, w / 2, d / 2, -a, 2)) {
+        this.building(cx, cz, w, d, a, { ...st, shop: st.shop * 0.3, floors: [st.floors[0], Math.max(st.floors[0], st.floors[1] - 1)] });
+      } else if (this.landmarkClear(cx, cz, 4) && this.roadClear(cx, cz, 6) && this.col.boxFree(cx, cz, 2, 2, 0, 1)) (this.treeSpots = this.treeSpots || []).push([cx, cz]);
+    }
+  }
+  building(cx, cz, w, d, a, st) {
+    const R = this.R; const c = this.chunk(cx, cz);
+    const roll = R(); const office = roll < st.office, bung = !office && roll < st.office + st.bung;
+    let floors = office ? R.int(6, 11) : bung ? R.int(1, 2) : R.int(st.floors[0], st.floors[1]);
+    const shop = !office && !bung && R() < st.shop;
+    const FH = 3.2, GH = shop ? 3.8 : 0; const H = GH + floors * FH;
+    const tint = new THREE.Color(office ? R.pick(['#e8f0f4', '#f4ede2', '#dfe8e8']) : R.pick(PASTEL));
+    const M = mat(cx, 0, cz, 0, a, 0); const rad = office ? 1.4 : 0.6;
+    if (shop) c.b.add(wallGeo(w, d, rad, 0, GH, GH), M, tint, { aoff: AO.shop });
+    c.b.add(wallGeo(w, d, rad, GH, H, FH, office ? 3 : 3.5), M, tint, { aoff: office ? AO.office : AO.res });
+    if (GH) c.b.add(wallGeo(w, d, rad, GH - 0.001, GH + 0.001, 1), M, tint, { aoff: AO.plain }); // seam filler
+    const dark = tint.clone().multiplyScalar(0.82);
+    const P = (geo, lm, col) => c.p.add(geo, M.clone().multiply(lm), col);
+    if (bung) { // terracotta pitched roof
+      const sh = new THREE.Shape(); sh.moveTo(-d / 2 - 0.8, 0); sh.lineTo(d / 2 + 0.8, 0); sh.lineTo(0, Math.min(3.2, d * 0.28)); sh.closePath();
+      const rg = new THREE.ExtrudeGeometry(sh, { depth: w + 1.2, bevelEnabled: false }); rg.translate(0, 0, -(w + 1.2) / 2); rg.rotateY(Math.PI / 2);
+      P(rg, mat(0, H, 0), R.pick(['#c4552d', '#b54a2a', '#d0653a']));
+      P(G.rbox, mat(0, H - 0.1, 0, 0, 0, 0, w + 0.4, 0.25, d + 0.4), '#f4efe6');
+      // porch columns
+      for (const px of [-w / 2 + 1, w / 2 - 1]) P(G.cyl, mat(px, 1.4, d / 2 + 1.6, 0, 0, 0, 0.35, 2.8, 0.35), '#ffffff');
+      P(G.rbox, mat(0, 2.9, d / 2 + 1.6, 0, 0, 0, w - 0.6, 0.3, 3.4), '#f4efe6');
+    } else {
+      c.b.add(capGeo(w, d, rad, H), M, tint.clone().multiplyScalar(0.9), { aoff: AO.plain });
+      // parapet
+      for (const [x, z, sx, sz] of [[0, d / 2 - 0.15, w - 0.6, 0.3], [0, -d / 2 + 0.15, w - 0.6, 0.3], [w / 2 - 0.15, 0, 0.3, d - 0.6], [-w / 2 + 0.15, 0, 0.3, d - 0.6]]) P(G.box, mat(x, H + 0.45, z, 0, 0, 0, sx, 0.9, sz), dark);
+      // cornice band at top
+      P(G.box, mat(0, H - 0.25, 0, 0, 0, 0, w + 0.35, 0.4, d + 0.35), dark);
+      if (!office && R() < 0.55) P(G.cyl, mat(R.range(-w / 4, w / 4), H + 0.85, R.range(-d / 4, d / 4), 0, 0, 0, 1.4, 1.7, 1.4), '#2a2d31'); // black water tank
+      if (R() < 0.45) P(G.rbox, mat(-w / 2 + 2, H + 1.2, -d / 2 + 2, 0, 0, 0, 2.6, 2.4, 2.6), tint.clone().multiplyScalar(0.95));
+      if (office) { P(G.rbox, mat(0, H + 1.3, 0, 0, 0, 0, w * 0.5, 2.6, d * 0.5), '#c9d3d8'); }
+      // balconies for residential
+      if (!office && floors >= 2 && R() < 0.6) {
+        const bw = Math.min(w * 0.45, 5);
+        for (let f = 1; f < floors; f++) { const y = GH + f * FH + 0.05; P(G.box, mat(0, y, d / 2 + 0.6, 0, 0, 0, bw, 0.22, 1.3), dark); P(G.box, mat(0, y + 0.55, d / 2 + 1.2, 0, 0, 0, bw, 0.9, 0.08), '#5d6a72'); }
+      }
+    }
+    if (shop) { // awning + sign
+      P(G.rbox, mat(0, GH - 0.15, d / 2 + 0.7, -0.18, 0, 0, w - 0.4, 0.14, 1.6), R.pick(['#2f8f5b', '#d4492c', '#2b6fb3', '#e0a21b', '#8a3fa0']));
+      const [nm, col] = R.pick(this.shopSigns || (this.shopSigns = SHOPS.map(([n, c]) => [n, this.signs.sign(n, null, 'shop', [c, '#fff', '#fff'])]).map(([n, uv]) => [n, uv])));
+      const sw = Math.min(w - 1.2, 7.5); this.signQuad(c.s, M, 0, GH + 0.65, d / 2 + 0.06, sw, sw / 4, col);
+    }
+    this.col.addBox(cx, cz, w / 2, d / 2, -a, H, 'bld');
+    this.buildings.push({ x: cx, z: cz, w, d, a, h: H });
+  }
+  signQuad(batch, M, x, y, z, w, h, uv, ry = 0) {
+    const g = new THREE.PlaneGeometry(w, h); const at = g.attributes.uv;
+    for (let i = 0; i < at.count; i++) at.setXY(i, uv[0] + at.getX(i) * uv[2], uv[1] + at.getY(i) * uv[3]);
+    batch.add(g, (M ? M.clone() : new THREE.Matrix4()).multiply(mat(x, y, z, 0, ry, 0)), '#ffffff');
+  }
+  tree(x, z, s = 1, collide = true, color) {
+    const c = this.chunk(x, z).p; const R = this.R; const k = R.int(0, 2);
+    const col = color || new THREE.Color().setHSL(R.range(0.22, 0.33), R.range(0.35, 0.55), R.range(0.28, 0.4));
+    c.add(G.trunk, mat(x, 1.6 * s, z, 0, R() * 6, 0, s, 3.2 * s, s), '#6b4a30');
+    c.add(CROWNS[k], mat(x, 4.2 * s, z, 0, R() * 6, 0, s * R.range(1.1, 1.4), s * R.range(0.95, 1.2), s * R.range(1.1, 1.4)), col);
+    if (collide) this.col.addCircle(x, z, 0.35 * s + 0.1, 8, 'tree');
+    this.trees.push([x, z]);
+  }
+  buildTrees() {
+    const R = this.R;
+    for (const [x, z] of this.treeSpots || []) {
+      if (!this.landmarkClear(x, z, 2) || !this.col.boxFree(x, z, 1, 1, 0, 0.6)) continue;
+      const a = areaAt(x, z); const civ = a && a[0] === 'Civil Lines';
+      const gul = R() < 0.12; this.tree(x, z, civ ? R.range(1.2, 1.6) : R.range(0.85, 1.25), true, gul ? new THREE.Color().setHSL(R.range(0.02, 0.05), 0.75, 0.5) : null);
+    }
+    // extra greenery in Civil Lines and around the lake
+    for (let i = 0; i < 260; i++) {
+      const x = R.range(-WORLD + 10, WORLD - 10), z = R.range(-WORLD + 10, WORLD - 10);
+      const a = areaAt(x, z); const p = a && (a[0] === 'Civil Lines' || a[0] === 'Futala Lake') ? 1 : 0.25; if (R() > p) continue;
+      if (this.roadClear(x, z, 5) && this.landmarkClear(x, z, 2) && this.col.boxFree(x, z, 1, 1, 0, 1)) this.tree(x, z, R.range(0.9, 1.5));
+    }
+  }
+  // ---------------- landmarks ----------------
+  buildLandmarks() {
+    const s = this.signs;
+    // Zero Mile Stone: plinth, sandstone pillar, four horse-less pedestals, plaque
+    { const { x, z } = LANDMARKS.zeroMile; const c = this.chunk(x, z);
+      c.p.add(G.cyl, mat(x, 0.15, z, 0, 0, 0, 14, 0.3, 14), '#8fbf68');
+      c.p.add(new THREE.CylinderGeometry(0.5, 0.5, 1, 8), mat(x, 0.45, z, 0, 0.39, 0, 7.5, 0.5, 7.5), '#d9b382');
+      c.p.add(new THREE.CylinderGeometry(0.5, 0.5, 1, 8), mat(x, 0.9, z, 0, 0.39, 0, 5.5, 0.5, 5.5), '#cfa775');
+      c.p.add(new THREE.CylinderGeometry(0.38, 0.5, 1, 8), mat(x, 3.6, z, 0, 0.39, 0, 2.2, 5, 2.2), '#d9a86c');
+      c.p.add(new THREE.CylinderGeometry(0.5, 0.42, 1, 8), mat(x, 6.4, z, 0, 0.39, 0, 2.3, 0.6, 2.3), '#c2925b');
+      c.p.add(new THREE.SphereGeometry(0.5, 12, 8, 0, TAU, 0, Math.PI / 2), mat(x, 6.7, z, 0, 0, 0, 1.6, 1.4, 1.6), '#d9a86c');
+      c.p.add(G.cone, mat(x, 7.9, z, 0, 0, 0, 0.35, 0.9, 0.35), '#b8864f');
+      for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + Math.PI / 4; const hx = x + Math.cos(a) * 3.9, hz = z + Math.sin(a) * 3.9; c.p.add(G.rbox, mat(hx, 0.95, hz, 0, -a, 0, 1.0, 1.3, 2.1), '#cfa775'); c.p.add(HORSE(), mat(hx, 1.6, hz, 0, Math.atan2(Math.cos(a), Math.sin(a)), 0, 0.95), '#8a5a2b'); }
+      // low fence ring
+      for (let i = 0; i < 24; i++) { const a = i / 24 * TAU; c.p.add(G.cylLo, mat(x + Math.cos(a) * 6.6, 0.6, z + Math.sin(a) * 6.6, 0, 0, 0, 0.14, 0.9, 0.14), '#3c4a40'); }
+      const uv = s.sign('Zero Mile Stone', 'शून्य मैल · Centre of India', 'plaque');
+      this.signQuad(c.s, null, x + 2.3, 2.4, z + 2.3, 3.2, 0.8, uv, Math.PI / 4);
+      this.signQuad(c.s, null, x - 2.3, 2.4, z - 2.3, 3.2, 0.8, uv, Math.PI / 4 + Math.PI);
+      this.col.addCircle(x, z, 5.2, 8, 'zero');
+    }
+    // Railway station
+    { const { x, z } = LANDMARKS.station; const c = this.chunk(x, z); const P = (g, m, col) => c.p.add(g, m, col);
+      P(new THREE.PlaneGeometry(90, 40).rotateX(-Math.PI / 2), mat(x, 0.04, z + 18), '#d8cbb6');
+      P(G.rbox, mat(x, 5, z, 0, 0, 0, 76, 10, 20), '#c77b4a');
+      P(G.rbox, mat(x, 10.4, z, 0, 0, 0, 78, 0.9, 21.5), '#f1e3c4');
+      for (let i = -7; i <= 7; i++) { // arched windows
+        P(G.rbox, mat(x + i * 4.8, 4.2, z + 10.05, 0, 0, 0, 2.4, 4.6, 0.3), '#3b2f2a');
+        P(new THREE.CylinderGeometry(1.2, 1.2, 0.3, 12, 1, false, 0, Math.PI), mat(x + i * 4.8, 6.5, z + 10.05, Math.PI / 2, 0, Math.PI / 2), '#3b2f2a');
+        P(G.box, mat(x + i * 4.8 + 2.4, 5, z + 10.2, 0, 0, 0, 0.8, 10, 0.5), '#f1e3c4');
+      }
+      // central clock tower
+      P(G.rbox, mat(x, 9, z + 3, 0, 0, 0, 10, 18, 10), '#c77b4a');
+      P(G.rbox, mat(x, 18.5, z + 3, 0, 0, 0, 11, 1, 11), '#f1e3c4');
+      P(new THREE.SphereGeometry(0.5, 16, 10, 0, TAU, 0, Math.PI / 2), mat(x, 19, z + 3, 0, 0, 0, 9, 7, 9), '#f1e3c4');
+      P(G.cone, mat(x, 23.6, z + 3, 0, 0, 0, 0.6, 2.4, 0.6), '#c9a24a');
+      for (const sx of [-30, 30]) { P(G.rbox, mat(x + sx, 7, z + 3, 0, 0, 0, 7, 14, 7), '#c77b4a'); P(new THREE.SphereGeometry(0.5, 14, 8, 0, TAU, 0, Math.PI / 2), mat(x + sx, 14, z + 3, 0, 0, 0, 6, 5, 6), '#f1e3c4'); }
+      // portico
+      P(G.rbox, mat(x, 6.6, z + 13.5, 0, 0, 0, 16, 1, 7), '#f1e3c4'); for (const px of [-7, -2.4, 2.4, 7]) P(G.cyl, mat(x + px, 3.1, z + 16.4, 0, 0, 0, 0.8, 6.2, 0.8), '#f6ecd6');
+      const clock = new THREE.CircleGeometry(2.2, 24); P(clock, mat(x, 13.5, z + 8.07), '#fffbe8');
+      P(G.box, mat(x, 13.9, z + 8.15, 0, 0, 0, 0.2, 1.4, 0.05), '#222'); P(G.box, mat(x + 0.5, 13.5, z + 8.15, 0, 0, 0, 1.1, 0.2, 0.05), '#222');
+      this.signQuad(c.s, null, x, 8.4, z + 17.1, 13, 3.25, s.sign('Nagpur Junction', 'नागपूर जंक्शन', 'station'));
+      this.col.addBox(x, z, 38, 10.2, 0, 12, 'station'); this.col.addBox(x, z + 15.5, 8.5, 2, 0, 6, 'station');
+      // platform, tracks and a parked train behind
+      const tz = z - 22; P(G.rbox, mat(x, 0.5, tz + 4, 0, 0, 0, 120, 1, 5), '#bdb3a2');
+      for (const dz of [-1, 1]) P(G.box, mat(x, 0.15, tz + dz * 0.8, 0, 0, 0, 140, 0.14, 0.12), '#7b7f86');
+      for (let i = -70; i <= 70; i += 1.6) P(G.box, mat(x + i, 0.06, tz, 0, 0, 0, 0.35, 0.1, 2.4), '#6b5644');
+      for (let i = 0; i < 5; i++) { const cx = x - 48 + i * 22; P(G.rbox, mat(cx, 2.6, tz, 0, 0, 0, 20.5, 3.6, 3.2), i === 0 ? '#c0392b' : '#2f5fa8'); P(G.box, mat(cx, 3.1, tz + 1.62, 0, 0, 0, 18, 0.9, 0.05), '#cfe3f2'); P(G.box, mat(cx, 3.1, tz - 1.62, 0, 0, 0, 18, 0.9, 0.05), '#cfe3f2'); P(G.box, mat(cx, 1.6, tz + 1.63, 0, 0, 0, 20, 0.25, 0.05), '#f6d32a'); for (const wx of [-7, 7]) P(G.cyl, mat(cx + wx, 0.6, tz, Math.PI / 2, 0, 0, 0.9, 3.0, 0.9), '#333'); }
+      this.col.addBox(x, tz, 60, 2, 0, 5, 'train'); this.col.addBox(x, tz + 4, 60, 2.5, 0, 1.2, 'platform');
+    }
+    // High Court (Civil Lines)
+    { const { x, z } = LANDMARKS.highCourt; const c = this.chunk(x, z); const P = (g, m, col) => c.p.add(g, m, col);
+      P(G.rbox, mat(x, 4.5, z, 0, 0, 0, 40, 9, 16), '#f3efe6'); P(G.rbox, mat(x, 9.2, z, 0, 0, 0, 41, 0.6, 17), '#d9cfbd');
+      for (let i = -8; i <= 8; i++) P(G.cyl, mat(x + i * 2.3, 3.6, z + 8.6, 0, 0, 0, 0.6, 7.2, 0.6), '#ffffff');
+      P(G.rbox, mat(x, 7.5, z + 8.9, 0, 0, 0, 40, 0.8, 1.4), '#e8e0d0');
+      P(G.cyl, mat(x, 11, z, 0, 0, 0, 8, 3.4, 8), '#efe8da'); P(new THREE.SphereGeometry(0.5, 18, 10, 0, TAU, 0, Math.PI / 2), mat(x, 12.6, z, 0, 0, 0, 8.4, 8, 8.4), '#d9c7a0');
+      P(G.cone, mat(x, 17, z, 0, 0, 0, 0.5, 2, 0.5), '#c9a24a');
+      this.signQuad(c.s, null, x, 8.4, z + 9.7, 10, 2.5, s.sign('High Court', 'उच्च न्यायालय', 'plaque'));
+      this.col.addBox(x, z, 20.5, 9.4, 0, 9, 'court');
+    }
+    // Sitabuldi fort hill
+    { const { x, z } = LANDMARKS.fort; const c = this.chunk(x, z); const hill = blobGeo(1, 2, 77, 0.12);
+      c.p.add(hill, mat(x, -2, z, 0, 0, 0, 15, 7, 13), '#7fa65a');
+      for (let i = 0; i < 18; i++) { const a = i / 18 * TAU; c.p.add(G.rbox, mat(x + Math.cos(a) * 7.5, 5.2, z + Math.sin(a) * 6.5, 0, -a, 0, 2.8, 1.6, 1.2), '#b9946a'); }
+      c.p.add(G.cyl, mat(x, 8.5, z, 0, 0, 0, 0.12, 6, 0.12), '#555'); c.p.add(G.box, mat(x + 1, 10.6, z, 0, 0, 0, 2, 1.2, 0.05), '#ff8f2e'); c.p.add(G.box, mat(x + 1, 10.0, z, 0, 0, 0, 2, 0.4, 0.06), '#ffffff'); c.p.add(G.box, mat(x + 1, 9.6, z, 0, 0, 0, 2, 0.4, 0.06), '#2e8b3a');
+      this.signQuad(c.s, null, x, 2.2, z + 14.5, 6, 1.5, s.sign('Sitabuldi Fort', 'सीताबर्डी किल्ला', 'plaque'));
+      c.p.add(G.cyl, mat(x - 2.6, 1.1, z + 14.5, 0, 0, 0, 0.12, 2.2, 0.12), '#444'); c.p.add(G.cyl, mat(x + 2.6, 1.1, z + 14.5, 0, 0, 0, 0.12, 2.2, 0.12), '#444');
+      this.col.addCircle(x, z, 13, 8, 'fort');
+    }
+    // Futala Lake: water, embankment, promenade, fountain
+    { const { x, z, rx, rz } = LAKE; const c = this.chunk(x, z);
+      const wg = new THREE.CircleGeometry(1, 48); wg.rotateX(-Math.PI / 2);
+      const water = new THREE.Mesh(wg, new THREE.MeshPhongMaterial({ color: 0x3f93b8, specular: 0xffffff, shininess: 90, transparent: true, opacity: 0.92 }));
+      water.scale.set(rx, 1, rz); water.position.set(x, 0.12, z); water.receiveShadow = true; water.name = 'lake'; this.group.add(water);
+      for (let i = 0; i < 64; i++) { const a = i / 64 * TAU, a2 = (i + 1) / 64 * TAU; const px = x + Math.cos(a) * (rx + 0.6), pz = z + Math.sin(a) * (rz + 0.6), qx = x + Math.cos(a2) * (rx + 0.6), qz = z + Math.sin(a2) * (rz + 0.6); const L = Math.hypot(qx - px, qz - pz) + 0.2; const ang = Math.atan2(qx - px, qz - pz);
+        c.p.add(G.rbox, mat((px + qx) / 2, 0.35, (pz + qz) / 2, 0, ang, 0, 1.2, 0.7, L), '#b8ad9a');
+        const ox = x + Math.cos(a) * (rx + 5), oz = z + Math.sin(a) * (rz + 5), ox2 = x + Math.cos(a2) * (rx + 5), oz2 = z + Math.sin(a2) * (rz + 5);
+        c.p.add(G.box, mat((ox + ox2) / 2, 0.05, (oz + oz2) / 2, 0, Math.atan2(ox2 - ox, oz2 - oz), 0, 7.5, 0.1, Math.hypot(ox2 - ox, oz2 - oz) + 0.3), '#d8cbb6');
+        if (i % 4 === 0) { c.p.add(G.cyl, mat(x + Math.cos(a) * (rx + 2), 2, z + Math.sin(a) * (rz + 2), 0, 0, 0, 0.12, 4, 0.12), '#3b444c'); c.p.add(G.sph, mat(x + Math.cos(a) * (rx + 2), 4.1, z + Math.sin(a) * (rz + 2), 0, 0, 0, 0.5), '#fff6d8'); }
+        if (i % 8 === 2) c.p.add(G.rbox, mat(x + Math.cos(a) * (rx + 6.5), 0.45, z + Math.sin(a) * (rz + 6.5), 0, -a + Math.PI / 2, 0, 2.2, 0.35, 0.7), '#8a5a3a');
+      }
+      c.p.add(G.cyl, mat(x, 0.35, z, 0, 0, 0, 6, 0.5, 6), '#e8e0d0');
+      const jet = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 14, 1, true), new THREE.MeshLambertMaterial({ color: 0xe8f8ff, transparent: true, opacity: 0.55, depthWrite: false }));
+      jet.position.set(x, 3, z); jet.scale.set(1.4, 6, 1.4); jet.rotation.x = Math.PI; this.group.add(jet); this.anims.push(t => { jet.scale.y = 6 + Math.sin(t * 2.2) * 0.8; jet.position.y = 3 + Math.sin(t * 2.2) * 0.4; });
+      this.signQuad(c.s, null, x + 4, 2.6, z - rz - 9, 7, 1.75, s.sign('Futala Lake', 'फुटाला तलाव', 'area'));
+      c.p.add(G.cyl, mat(x + 1, 1.3, z - rz - 9, 0, 0, 0, 0.12, 2.6, 0.12), '#444'); c.p.add(G.cyl, mat(x + 7, 1.3, z - rz - 9, 0, 0, 0, 0.12, 2.6, 0.12), '#444');
+    }
+    // MIHAN billboard
+    { const { x, z } = LANDMARKS.mihan; const c = this.chunk(x, z);
+      for (const dz of [-5, 5]) c.p.add(G.cyl, mat(x, 4.5, z + dz, 0, 0, 0, 0.5, 9, 0.5), '#5a646c');
+      c.p.add(G.rbox, mat(x + 0.35, 11, z, 0, 0, 0, 0.5, 7.5, 15.6), '#2b3238');
+      const uv = s.billboard(['MIHAN', 'Multi-modal International Hub Airport', 'Nagpur · Wardha Road · 12 km'], '#0f6d6a');
+      this.signQuad(c.s, null, x, 11, z, 15, 7.5, uv, -Math.PI / 2);
+      this.col.addCircle(x, z - 5, 0.6, 9); this.col.addCircle(x, z + 5, 0.6, 9);
+    }
+  }
+  buildSigns() {
+    const s = this.signs; const roadUV = {};
+    for (const [name, dev] of ROADS) roadUV[name] = s.sign(name, dev, 'road');
+    const areaUV = {}; for (const a of AREAS) areaUV[a[0]] = s.sign(a[0], a[1], 'area');
+    // road name boards near both ends of each segment, right-hand side
+    const posted = new Set();
+    for (const seg of SEGS) {
+      if (seg.len < 40) continue;
+      for (const end of [0, 1]) {
+        const t = end ? seg.len - this.clear(seg.b) - 6 : this.clear(seg.a) + 6; const dir = end ? -1 : 1;
+        const dx = seg.dx * dir, dz = seg.dz * dir; const nx = dz, nz = -dx; // left of travel... use -n for right
+        const off = -(seg.w / 2 + 2.2); const x = seg.ax + seg.dx * t + nx * off, z = seg.az + seg.dz * t + nz * off;
+        const key = seg.name + Math.round(x / 30) + ',' + Math.round(z / 30); if (posted.has(key)) continue; posted.add(key);
+        this.signPost(x, z, Math.atan2(dx, dz) + Math.PI, roadUV[seg.name], 4.6, 1.15);
+      }
+    }
+    // area boards at area centres on nearest road
+    for (const a of AREAS) {
+      const nr = nearestRoad(a[2], a[3]); const sg = nr.seg; const t = nr.t * sg.len; const px = sg.ax + sg.dx * t, pz = sg.az + sg.dz * t;
+      const sd = Math.sign((a[2] - px) * sg.dz - (a[3] - pz) * sg.dx) || 1; const nx = sg.dz * sd, nz = -sg.dx * sd;
+      const x = px + nx * (sg.w / 2 + 2.4), z = pz + nz * (sg.w / 2 + 2.4);
+      if (!this.col.boxFree(x, z, 2.4, 0.5, 0, 0)) continue;
+      this.signPost(x, z, Math.atan2(-nx, -nz), areaUV[a[0]], 5.2, 1.3);
+    }
+  }
+  signPost(x, z, ang, uv, w, h) {
+    const c = this.chunk(x, z); const ca = Math.cos(ang), sa = Math.sin(ang);
+    for (const o of [-w / 2 + 0.3, w / 2 - 0.3]) c.p.add(G.cyl, mat(x + ca * o, 1.6, z - sa * o, 0, 0, 0, 0.12, 3.2, 0.12), '#5c666e');
+    c.p.add(G.box, mat(x, 3.1, z, 0, ang, 0, w + 0.15, h + 0.15, 0.08), '#3d464d');
+    this.signQuad(c.s, mat(x, 0, z, 0, ang, 0), 0, 3.1, 0.06, w, h, uv);
+    this.signQuad(c.s, mat(x, 0, z, 0, ang + Math.PI, 0), 0, 3.1, 0.06, w, h, uv);
+    this.col.addCircle(x + ca * (-w / 2 + 0.3), z - sa * (-w / 2 + 0.3), 0.2, 3); this.col.addCircle(x + ca * (w / 2 - 0.3), z - sa * (w / 2 - 0.3), 0.2, 3);
+  }
+  buildStalls() {
+    const uv = this.signs.sign('Nagpur Oranges', 'नागपुरी संत्री · ₹40/kg', 'shop', ['#ff7a1a', '#fff', '#fff6c0']);
+    this.stalls = [];
+    for (const [x, z, a] of ORANGE_STALLS) {
+      const c = this.chunk(x, z); const M = mat(x, 0, z, 0, a, 0); const P = (g, m, col) => c.p.add(g, M.clone().multiply(m), col);
+      P(G.rbox, mat(0, 0.95, 0, 0, 0, 0, 2.6, 0.2, 1.4), '#8a5a35'); P(G.rbox, mat(0, 0.6, 0, 0, 0, 0, 2.4, 0.5, 1.2), '#a8733f');
+      for (const wx of [-0.9, 0.9]) P(G.cyl, mat(wx, 0.38, 0.75, Math.PI / 2, 0, 0, 0.75, 0.12, 0.75), '#3a2a1e');
+      for (const px of [-1.2, 1.2]) for (const pz of [-0.6, 0.6]) P(G.cyl, mat(px, 1.8, pz, 0, 0, 0, 0.07, 1.8, 0.07), '#6b4a30');
+      for (let i = 0; i < 6; i++) P(G.box, mat(-1.25 + i * 0.5 + 0.25, 2.75, 0, 0.12, 0, 0, 0.5, 0.06, 1.7), i % 2 ? '#ffffff' : '#ff7a1a');
+      let k = 0; for (let layer = 0; layer < 3; layer++) for (let ix = -3 + layer; ix <= 3 - layer; ix++) for (let iz = -1 + (layer > 1 ? 1 : 0); iz <= 1 - (layer > 1 ? 1 : 0); iz++) { P(G.sphLo, mat(ix * 0.3, 1.2 + layer * 0.24, iz * 0.3 + (layer % 2) * 0.05, 0, 0, 0, 0.28), (k++ % 5) ? '#ff8a1f' : '#ffa53a'); }
+      this.signQuad(c.s, M, 0, 2.3, 0.62, 2.4, 0.6, uv); this.signQuad(c.s, M, 0, 2.3, -0.62, 2.4, 0.6, uv, Math.PI);
+      this.col.addBox(x, z, 1.35, 0.75, -a, 2.6, 'stall'); this.stalls.push([x, z]);
+    }
+  }
+  buildChai() {
+    const uv = this.signs.sign('Chai Tapri', 'चाय · कटिंग ₹10', 'shop', ['#2f6b3a', '#fff', '#ffe14d']);
+    for (const [x, z, a] of CHAI) {
+      const c = this.chunk(x, z); const M = mat(x, 0, z, 0, a, 0); const P = (g, m, col) => c.p.add(g, M.clone().multiply(m), col);
+      P(G.rbox, mat(0, 0.55, 0, 0, 0, 0, 2.4, 1.1, 1.4), '#2f8f5b'); P(G.box, mat(0, 1.13, 0, 0, 0, 0, 2.5, 0.08, 1.5), '#e8dcc0');
+      for (const px of [-1.15, 1.15]) for (const pz of [-0.65, 0.65]) P(G.cylLo, mat(px, 1.75, pz, 0, 0, 0, 0.07, 1.3, 0.07), '#6b4a30');
+      P(G.rbox, mat(0, 2.45, 0, 0.1, 0, 0, 2.9, 0.12, 1.9), '#c0392b');
+      P(G.cyl, mat(-0.6, 1.35, 0, 0, 0, 0, 0.35, 0.4, 0.35), '#c9ced3'); P(G.cone, mat(-0.6, 1.62, 0, 0, 0, 0, 0.25, 0.15, 0.25), '#c9ced3'); P(G.cylLo, mat(-0.32, 1.4, 0, 0, 0, Math.PI / 2.6, 0.05, 0.25, 0.05), '#c9ced3');
+      for (let i = 0; i < 5; i++) P(G.cylLo, mat(0.2 + i * 0.16, 1.22, 0.3, 0, 0, 0, 0.06, 0.1, 0.06), '#c98a3a');
+      for (const bx of [-1.6, 1.8]) P(G.rbox, mat(bx, 0.25, 1.4, 0, 0, 0, 1.4, 0.12, 0.4), '#8a5a3a');
+      this.signQuad(c.s, M, 0, 2.05, 0.76, 2.4, 0.6, uv); this.signQuad(c.s, M, 0, 2.05, -0.76, 2.4, 0.6, uv, Math.PI);
+      this.col.addBox(x, z, 1.25, 0.75, -a, 2.5, 'chai');
+    }
+    // police station (Sadar) and garage (Dharampeth)
+    { const { x, z } = LANDMARKS.policeStn; const c = this.chunk(x, z); const P = (g, m, col) => c.p.add(g, m, col);
+      const M = mat(x, 0, z), tint = new THREE.Color('#f1e6d0');
+      c.b.add(wallGeo(22, 12, 0.5, 0, 9.6, 3.2), M, tint, { aoff: AO.res }); c.b.add(capGeo(22, 12, 0.5, 9.6), M, tint, { aoff: AO.plain });
+      P(G.box, mat(x, 9.85, z, 0, 0, 0, 22.4, 0.5, 12.4), '#8b2e2e');
+      P(G.box, mat(x, 3.3, z + 6.08, 0, 0, 0, 22, 0.45, 0.12), '#1d4fbf'); P(G.box, mat(x, 2.95, z + 6.08, 0, 0, 0, 22, 0.22, 0.12), '#d82a2a');
+      P(G.box, mat(x, 3.9, z + 7.6, 0, 0, 0, 8, 0.4, 3.4), '#8b2e2e'); for (const px of [-3.6, 3.6]) P(G.cylLo, mat(x + px, 1.9, z + 9, 0, 0, 0, 0.4, 3.8, 0.4), '#ffffff');
+      P(G.box, mat(x, 1.4, z + 6.1, 0, 0, 0, 3, 2.8, 0.2), '#5a3a22');
+      P(G.cylLo, mat(x + 9, 4, z + 8, 0, 0, 0, 0.1, 8, 0.1), '#666'); P(G.box, mat(x + 9.8, 7.4, z + 8, 0, 0, 0, 1.6, 1, 0.04), '#ff8f2e'); P(G.box, mat(x + 9.8, 6.9, z + 8, 0, 0, 0, 1.6, 0.4, 0.05), '#2e8b3a');
+      this.signQuad(c.s, null, x, 4.75, z + 9.32, 7.6, 1.9, this.signs.sign('Police Station · Sadar', 'पोलीस स्टेशन', 'area'));
+      this.col.addBox(x, z, 11, 6, 0, 8, 'police'); }
+    { const { x, z } = LANDMARKS.garage; const c = this.chunk(x, z); const P = (g, m, col) => c.p.add(g, m, col);
+      P(new THREE.PlaneGeometry(16, 14).rotateX(-Math.PI / 2), mat(x, 0.045, z), '#6b6e74');
+      for (const px of [-7.5, 7.5]) for (const pz of [-6, 6]) P(G.cylLo, mat(x + px, 2.6, z + pz, 0, 0, 0, 0.35, 5.2, 0.35), '#e0a21b');
+      P(G.rbox, mat(x, 5.4, z, 0, 0, 0, 17, 0.5, 14), '#2b6fb3'); P(G.box, mat(x, 2.6, z - 6.8, 0, 0, 0, 16, 5.2, 0.3), '#d6d9dc');
+      for (let i = 0; i < 5; i++) P(G.cylLo, mat(x - 6 + i * 0.5, 0.35, z - 5.8, Math.PI / 2, 0, 0, 0.7, 0.3, 0.7), '#24262a');
+      P(G.rbox, mat(x + 5.5, 0.6, z - 5.5, 0, 0, 0, 2.2, 1.2, 0.9), '#c0392b');
+      this.signQuad(c.s, null, x, 6.1, z + 7.05, 9, 2.25, this.signs.sign('Garage · Repair & Paint', 'गॅरेज', 'shop', ['#e0a21b', '#1a1a1a', '#1a1a1a']));
+      this.signQuad(c.s, null, x, 6.1, z - 7.05, 9, 2.25, this.signs.sign('Garage · Repair & Paint', 'गॅरेज', 'shop', ['#e0a21b', '#1a1a1a', '#1a1a1a']), Math.PI);
+      for (const px of [-7.5, 7.5]) for (const pz of [-6, 6]) this.col.addCircle(x + px, z + pz, 0.4, 5);
+      this.col.addBox(x, z - 6.8, 8, 0.3, 0, 5); }
+  }
+  buildMarket() {
+    const { x, z } = LANDMARKS.market; const c = this.chunk(x, z);
+    c.p.add(new THREE.PlaneGeometry(40, 30).rotateX(-Math.PI / 2), mat(x, 0.04, z), '#d9c7a8');
+    const cols = ['#ff7a1a', '#ffd23a', '#2f8f5b', '#e84a7f', '#2b6fb3'];
+    for (const zz of [z - 8, z + 8]) for (let i = 0; i < 20; i++) c.p.add(new THREE.ConeGeometry(0.35, 0.6, 3), mat(x - 19 + i * 2, 4.2 - Math.sin(i / 19 * Math.PI) * 0.8, zz, Math.PI, 0, 0), cols[i % 5]);
+    for (const xx of [x - 20, x + 20]) for (const zz of [z - 8, z + 8]) c.p.add(G.cylLo, mat(xx, 2.2, zz, 0, 0, 0, 0.12, 4.4, 0.12), '#6b4a30');
+    for (let i = 0; i < 14; i++) c.p.add(G.rbox, mat(x - 16 + (i % 7) * 5, 0.3, z + (i < 7 ? -12 : 12), 0, i * 0.7, 0, 0.8, 0.5, 0.6), '#a8733f');
+    this.signPost(x - 18, z - 14, 0, this.signs.sign('Santra Market', 'संत्रा मार्केट', 'area'), 5.2, 1.3);
+  }
+  buildMetro() {
+    // elevated viaduct on pillars along Wardha Road and Kamptee Road (Orange Line feel)
+    const nodes = Object.values(NODES); this.metroLines = [];
+    for (const [[ax, az], [bx, bz]] of METRO) {
+      const L = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / L, dz = (bz - az) / L, ang = Math.atan2(dx, dz);
+      this.metroLines.push({ ax, az, bx, bz, L, dx, dz, ang });
+      for (let t = 0; t <= L; t += 28) {
+        const x = ax + dx * t, z = az + dz * t; if (nodes.some(([nx, nz]) => Math.hypot(nx - x, nz - z) < 14)) continue;
+        const c = this.chunk(x, z).p;
+        c.add(G.cyl, mat(x, 4.6, z, 0, 0, 0, 1.5, 9.2, 1.5), '#e7e1d6'); c.add(G.rbox, mat(x, 9.4, z, 0, ang, 0, 6.5, 1.0, 2.2), '#e7e1d6');
+        this.col.addCircle(x, z, 0.85, 9, 'pillar');
+      }
+      for (let t = 0; t < L; t += 30) { // deck pieces
+        const len = Math.min(30, L - t); const x = ax + dx * (t + len / 2), z = az + dz * (t + len / 2); const c = this.chunk(x, z).p;
+        c.add(G.box, mat(x, 10.4, z, 0, ang, 0, 7, 1.0, len + 0.05), '#d9d2c4');
+        c.add(G.box, mat(x, 11.2, z, 0, ang, 0, 0.3, 0.8, len + 0.05).premultiply(new THREE.Matrix4()).multiply(mat(0, 0, 0)), '#ff7a1a');
+        for (const sx of [-3.4, 3.4]) c.add(G.box, mat(x + Math.cos(ang) * sx, 11.3, z - Math.sin(ang) * sx, 0, ang, 0, 0.2, 0.9, len + 0.05), '#cfc7b8');
+      }
+    }
+    for (const [x, z, en, dev] of METRO_STATIONS) {
+      const line = this.metroLines.find(l => Math.abs((x - l.ax) * l.dz - (z - l.az) * l.dx) < 1); const ang = line ? line.ang : 0;
+      const c = this.chunk(x, z); const M = mat(x, 0, z, 0, ang, 0); const P = (g, m, col) => c.p.add(g, M.clone().multiply(m), col);
+      P(G.rbox, mat(0, 10.4, 0, 0, 0, 0, 22, 1.4, 44), '#e7e1d6'); P(G.rbox, mat(0, 16, 0, 0, 0, 0, 24, 0.6, 46), '#ff7a1a'); P(G.rbox, mat(0, 15.4, 0, 0, 0, 0, 23, 0.6, 45), '#1f8a8a');
+      for (const sx of [-10.5, 10.5]) for (const sz of [-20, 0, 20]) P(G.cylLo, mat(sx, 13, sz, 0, 0, 0, 0.5, 5, 0.5), '#9aa1a8');
+      for (const sx of [-12.5, 12.5]) for (const sz of [-12, 12]) { P(G.cyl, mat(sx, 5, sz, 0, 0, 0, 1.6, 10, 1.6), '#e7e1d6'); this.col.addCircle(...[x + Math.cos(ang) * sx + Math.sin(ang) * sz, z - Math.sin(ang) * sx + Math.cos(ang) * sz], 0.9, 10); }
+      const uv = this.signs.sign(en, dev, 'shop', ['#1f8a8a', '#fff', '#ffe14d']);
+      this.signQuad(c.s, M, 11.2, 12.6, 0, 9, 2.25, uv, Math.PI / 2); this.signQuad(c.s, M, -11.2, 12.6, 0, 9, 2.25, uv, -Math.PI / 2);
+    }
+    // a metro train shuttling on the Wardha Road line
+    const L0 = this.metroLines[0]; const tb = new Batch();
+    for (let i = 0; i < 3; i++) { const z0 = (i - 1) * 16.5; tb.add(new RoundedBoxGeometry(3.0, 3.4, 16, 2, 0.6), mat(0, 0, z0), '#f4f6f6'); tb.add(new THREE.BoxGeometry(3.04, 1.0, 14.5), mat(0, 0.35, z0), '#25403f'); tb.add(new THREE.BoxGeometry(3.06, 0.35, 15.6), mat(0, -0.75, z0), '#ff7a1a'); tb.add(new THREE.BoxGeometry(3.06, 0.2, 15.6), mat(0, -1.05, z0), '#1f8a8a'); }
+    const train = new THREE.Mesh(tb.build(), this.mat.props); train.castShadow = true; train.name = 'metroTrain'; this.group.add(train);
+    this.anims.push(t => { const u = (Math.sin(t * 0.045) * 0.5 + 0.5) * (L0.L - 40) + 20; train.position.set(L0.ax + L0.dx * u + Math.cos(L0.ang) * 1.6, 12.8, L0.az + L0.dz * u - Math.sin(L0.ang) * 1.6); train.rotation.y = L0.ang; });
+  }
+  update(t) { for (const f of this.anims) f(t); }
+}
+let _horse;
+function HORSE() {
+  if (_horse) return _horse; const b = new Batch();
+  b.add(new THREE.CapsuleGeometry(0.42, 1.1, 4, 10), mat(0, 1.25, 0, Math.PI / 2, 0, 0, 1, 1, 0.95));
+  b.add(new THREE.CapsuleGeometry(0.22, 0.75, 3, 8), mat(0, 1.85, 0.75, -0.75, 0, 0));
+  b.add(new THREE.CapsuleGeometry(0.17, 0.45, 3, 8), mat(0, 2.2, 1.12, 0.55, 0, 0)); 
+  for (const sx of [-0.06, 0.06]) b.add(new THREE.ConeGeometry(0.06, 0.18, 5), mat(sx, 2.45, 0.98, -0.2, 0, 0));
+  for (const [lx, lz, rx] of [[0.2, 0.55, -0.5], [-0.2, 0.62, -0.1], [0.2, -0.6, 0.15], [-0.2, -0.6, -0.15]]) b.add(new THREE.CapsuleGeometry(0.09, 0.85, 3, 6), mat(lx, 0.55 + Math.abs(rx) * 0.1, lz, rx, 0, 0));
+  b.add(new THREE.CapsuleGeometry(0.06, 0.6, 2, 6), mat(0, 1.1, -0.95, 0.5, 0, 0));
+  b.add(new THREE.BoxGeometry(0.08, 0.5, 0.6), mat(0, 2.05, 0.7, -0.75, 0, 0));
+  _horse = b.build(); _horse.deleteAttribute('color'); return _horse;
+}
