@@ -1,7 +1,52 @@
 # Orange City Rush
 
-A third-person open-city 3D browser game set in a sunny, cartoon version of Nagpur. Walk, drive cars and bikes, and escape the toy police.
+**Play now: https://iam-abhijeet.github.io/Orange-City-Rush/**
 
-Plays in any modern browser, on phones (touch controls) and laptops (keyboard and mouse).
+A third-person open-city 3D browser game set in a sunny, cartoon version of Nagpur. Three minutes of golden-hour hungama: ride under the metro on Wardha Road, stun the Sitabuldi crowds with a toy foam blaster, grab santre and chai, and shake off the toy police.
 
-Built with three.js. No build step: it is plain HTML and JavaScript, served as is by GitHub Pages.
+Works on phones (touch controls) and laptops (keyboard and mouse). No install, no login.
+
+## Characters
+
+| Character | Look |
+|---|---|
+| Prince, the Hero | Gold-rimmed glasses, big moustache smile, olive zip-up jacket, white sneakers |
+| Princess, the Heroine | Long wavy hair, round glasses, white kurti with a red dupatta. Santra stalls heal her double. |
+
+## How to play
+
+- You have 3 minutes to score as much as you can.
+- Walk, drive cars, auto-rickshaws and bikes, and stun pedestrians with the foam blaster.
+- Chaos raises your wanted stars and brings toy police jeeps. Escape them for a bonus.
+- Getting busted costs 20% of your score and sends you back to Zero Mile.
+- Chai and santra stalls give health. The garage in Dharampeth repairs and repaints your ride.
+
+## Places
+
+A compact Nagpur with Wardha Road, Kamptee Road, Amravati Road, Inner Ring Road and more; areas like Sitabuldi, Civil Lines, Sadar, Dharampeth, Futala Lake, Railway Station, Santra Market and MIHAN; an elevated metro with a moving train and the Zero Mile Stone.
+
+## Controls
+
+| | Laptop | Phone |
+|---|---|---|
+| Move | WASD or arrows | Left joystick (on foot) |
+| Look / zoom | Mouse drag / scroll | Drag on the right side |
+| Sprint (nitro in a vehicle) | Shift | NITRO button |
+| Jump (drift, or wheelie on a bike) | Space | DRIFT button |
+| Aim / fire | Hold right mouse / left click | AIM / FIRE buttons |
+| Reload | R | R button |
+| Enter or exit rides, buy at stalls | E | E button |
+| Horn | H | HORN button |
+| Steer while driving | A / D | Left and right steering buttons, GAS and BRAKE |
+| Pause | Esc | Pause button |
+
+## Tech
+
+- [three.js](https://threejs.org) r170; every model is built in code, nothing to download.
+- Plain HTML and JavaScript modules (`index.html` and `js/`), no build step, served as is by GitHub Pages.
+
+## Links
+
+- Live game: https://iam-abhijeet.github.io/Orange-City-Rush/
+- Repository: https://github.com/iam-abhijeet/Orange-City-Rush
+- Also by the same author: [Lost Island Camp](https://iam-abhijeet.github.io/lost-island-camp/)
