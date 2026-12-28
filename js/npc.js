@@ -78,7 +78,8 @@ export class Pedestrians {
       if (p.state !== 'stun') { const o = this.col.resolve(p.x, p.z, 0.3, this._o); p.x = o.x; p.z = o.z; }
       // visibility culling & animation LOD
       p.visible = dPlayer < 110;
-      const rt = p.rig.root; rt.position.set(p.x, p.y, p.z); rt.rotation.set(p.state === 'knock' ? p.roll : 0, p.heading, 0, 'YXZ');
+      const rt = p.rig.root; p.lift = damp(p.lift || 0, this.groundAt(p.x, p.z), 14, dt); rt.position.set(p.x, p.y + p.lift, p.z); // feet on the paving, not in it
+      rt.rotation.set(p.state === 'knock' ? p.roll : 0, p.heading, 0, 'YXZ');
       p.animAcc += dt; const step = dPlayer < 40 ? 0 : dPlayer < 80 ? 1 / 20 : 1 / 10;
       if (p.animAcc >= step) { p.rig.animate(p.animAcc, { speed: moving, run, air, stunned }); p.animAcc = 0; }
       p.speed = moving;

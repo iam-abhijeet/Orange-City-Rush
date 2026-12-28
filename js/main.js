@@ -10,6 +10,8 @@ import { HUD } from './hud.js';
 import { Input } from './input.js';
 import { Sfx } from './audio.js';
 import { SKY } from './gloss.js';
+import { MovingContacts } from './contact.js';
+import { onScreen } from './instancing.js';
 import { LANDMARKS, ORANGE_STALLS, LAKE, AREAS, CHAI, TRAFFIC_COPS, areaAt } from './map.js';
 import { PAINTS } from './vehicles.js';
 import { clamp, damp, dampAngle, wrapAngle, isMobileUA, isTouchDevice, rng } from './util.js';
@@ -63,7 +65,7 @@ class Game {
     const cg = []; const R = rng(4); const cl = new THREE.Group();
     for (let i = 0; i < 14; i++) { const a = R() * Math.PI * 2, r = 220 + R() * 80; const c = new THREE.Group(); for (let k = 0; k < 4; k++) { const m = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 2), new THREE.MeshBasicMaterial({ color: R() < 0.5 ? 0xffc2a8 : 0xffd6b8, fog: false })); m.position.set(k * 9 - 13 + R() * 4, R() * 3, R() * 6); m.scale.set(10 + R() * 6, 4 + R() * 3, 8 + R() * 4); c.add(m); } c.position.set(Math.cos(a) * r, 45 + R() * 45, Math.sin(a) * r); cl.add(c); }
     this.clouds = cl; s.add(cl);
-    this.wheels = new Wheels(s, 150); this.effects = new Effects(s);
+    this.wheels = new Wheels(s, 150); this.effects = new Effects(s); this.contacts = new MovingContacts(s);
     // blob shadow for low quality
     const blobTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(0,0,0,.45)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
     this.blob = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.4).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false })); this.blob.renderOrder = 1; s.add(this.blob);
@@ -78,7 +80,7 @@ class Game {
     for (const [x, z] of TRAFFIC_COPS) fix.push(['traffic', x, z, Math.atan2(-x, -z)]);
     for (const [x, z, a] of CHAI) fix.push(['chai', x - Math.sin(a) * 1.3, z - Math.cos(a) * 1.3, a]);
     for (const [x, z, a] of ORANGE_STALLS) fix.push(['santra', x - Math.sin(a) * 1.3, z - Math.cos(a) * 1.3, a]);
-    this.peds = new Pedestrians(this.scene, this.col, 34, fix);
+    this.peds = new Pedestrians(this.scene, this.col, 34, fix); this.peds.groundAt = (x, z) => this.city.groundAt(x, z);
     this.traffic = new Traffic(this.scene, this.col);
     // parked rides near spawn
     this.parked = [];
@@ -210,10 +212,20 @@ class Game {
     const t1 = performance.now(); this.updMs = damp(this.updMs || 0, t1 - t0, 5, dt);
     if (this.city) this.city.update(this.time, this.camera, this.sunDir, QUALITY[this.q].lod);
     this.sky.position.copy(this.camera.position); this.clouds.position.set(this.camera.position.x, 0, this.camera.position.z);
+    if (this.city) this.updateContacts();
     const t2 = performance.now(); this.renderer.render(this.scene, this.camera); this.renMs = damp(this.renMs || 0, performance.now() - t2, 5, dt);
     const ms = performance.now() - t0; this.frameMs.push(raw * 1000); if (this.frameMs.length > 240) this.frameMs.shift(); this.cpuMs = damp(this.cpuMs || ms, ms, 5, dt);
     if (this.showFps && this.state === 'play') { this.fpsT = (this.fpsT || 0) + dt; if (this.fpsT > 0.5) { this.fpsT = 0; const a = this.frameMs.slice(-60); const f = 1000 / (a.reduce((x, y) => x + y, 0) / a.length); $('fps').textContent = `${f.toFixed(0)} fps · ${this.renderer.info.render.calls} draws · ${QUALITY[this.q].name}`; } }
     this.autoQuality(raw);
+  }
+  // soft dark patches under everything that moves
+  updateContacts() {
+    const C = this.contacts, eye = this.camera.position; C.begin();
+    for (const v of this.allVehicles()) { if (!v.group.visible) continue; const d = Math.hypot(v.pos.x - eye.x, v.pos.z - eye.z); if (d < 95 && onScreen(v.pos.x, 0.5, v.pos.z, 3.2)) C.vehicle(v, d < 22); }
+    for (const n of this.peds.all()) if (n.active && n.visible && Math.hypot(n.x - eye.x, n.z - eye.z) < 60 && onScreen(n.x, 0.3, n.z, 0.8)) C.person(n.x, Math.max(0.05, n.lift || 0) + 0.035, n.z, n.y, n.heading);
+    if (this.state === 'select') for (const r of this.rigs) C.person(r.root.position.x, 0.075, r.root.position.z, 0, 0);
+    else if (this.player && !this.player.vehicle) { const p = this.player; C.person(p.x, Math.max(0.05, p.lift || 0) + 0.035, p.z, p.y, p.heading); }
+    C.end();
   }
   titleCam(dt) { this.time += dt; const a = this.time * 0.05; this.camera.position.set(Math.cos(a) * 140, 70, Math.sin(a) * 140); this.camera.lookAt(0, 0, 0); }
   updateSelect(dt) {
@@ -306,7 +318,7 @@ class Game {
     if (inp.reload && !run.reloading && run.mag < 12 && run.reserve > 0) this.startReload();
     if ((inp.fire || (inp.fireHeld && run.fireCd <= 0)) && p.stumble <= 0) this.fire(aiming, inp.touch);
     // animation
-    rig.root.position.set(p.x, p.y, p.z); rig.root.rotation.set(0, p.heading, 0);
+    p.lift = damp(p.lift || 0, this.city.groundAt(p.x, p.z), 14, dt); rig.root.position.set(p.x, p.y + p.lift, p.z); rig.root.rotation.set(0, p.heading, 0);
     rig.blaster.visible = aiming || p.aimT > 0 || run.reloading;
     rig.animate(dt, { speed: p.speed, run: clamp((p.speed - 3.3) / 3.7, 0, 1), air: !p.onGround, aim: aiming || p.aimT > 0, aimPitch: -this.cam.pitch + 0.25, reload: run.reloading ? 1 - run.reloadT / 1.3 : 0, stunned: p.stumble > 0.3 });
     rigExtras(rig, dt, p.speed);

@@ -15,6 +15,10 @@ const MADE_OF = {
   [LAMP]: LENS, [RED]: LENS, [AMBER]: LENS, '#9fb6c2': LENS, [CHROME]: POLISHED, '#cfd4d9': POLISHED, '#d4a537': [0.2, 1, 0],
   '#c9ced4': ALLOY, '#dfe3e7': ALLOY, '#aeb5bc': ALLOY, '#8d949b': CAST, '#7a8087': CAST, '#5c6168': CAST, [DARK]: PLASTIC, [GAP]: RUBBER, '#202226': RUBBER, '#3a3e44': RUBBER,
 };
+// less light under the sills and on faces that look down; inside a rim it is darker the deeper you look
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const bodyShade = (x, y, z, ny) => (0.45 + 0.55 * smooth(0.18, 0.85, y)) * (1 - 0.45 * Math.max(0, -ny));
+const wheelShade = (x, y, z) => { const r = Math.hypot(y, z); return r > 0.66 ? 1 : 0.4 + 0.6 * smooth(0.02, 0.2, x); };
 const V2 = (x, y) => new THREE.Vector2(x, y);
 
 // ---------- shared wheel instancing: one near and one far model for every vehicle ----------
@@ -35,7 +39,7 @@ function wheelGeo(near) {
     b.add(sp, r, '#dfe3e7'); if (near) b.add(new THREE.SphereGeometry(0.022, 6, 4), mat(0.232, Math.cos((i + 0.5) * TAU / 5) * 0.115, Math.sin((i + 0.5) * TAU / 5) * 0.115), '#6b7178');
   }
   b.add(new THREE.SphereGeometry(1, near ? 16 : 8, near ? 8 : 4), mat(0.2, 0, 0, 0, 0, 0, 0.055, 0.16, 0.16), '#aeb5bc'); // hub cap
-  return setSurfaces(b.build(), MADE_OF);
+  return setSurfaces(b.build(), MADE_OF, wheelShade);
 }
 export class Wheels {
   constructor(scene, max = 140) {
@@ -194,7 +198,7 @@ function bikeModel(near) { // naked sport bike
   return b.build();
 }
 const MODEL = { car: carModel, police: jeepModel, auto: autoModel, bike: bikeModel };
-function bodyGeo(type, paint, near) { const k = type + (near ? '#n' : '#f'); const f = () => setSurfaces(MODEL[type](near), MADE_OF); return type === 'car' || type === 'bike' ? painted(k, f, paint) : once(k, f); }
+function bodyGeo(type, paint, near) { const k = type + (near ? '#n' : '#f'); const f = () => setSurfaces(MODEL[type](near), MADE_OF, bodyShade); return type === 'car' || type === 'bike' ? painted(k, f, paint) : once(k, f); }
 function glassGeo(type, near) {
   return once('glass' + type + near, () => { const s = segs(near); if (type === 'auto') return AUTO.dome.patch(-0.128, 0.128, 0.2, AUTO_V + 0.01, s(20, 8), s(8, 4)); return (type === 'police' ? JEEP : CAR).dome.patch(0, 1, 0, ROOF_V + 0.02, s(48, 22), s(10, 4)); });
 }

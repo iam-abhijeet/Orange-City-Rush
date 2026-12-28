@@ -214,7 +214,8 @@ export function asphaltMaterial({ map, normal }, lanes) {
       ${lanes ? `float paint = smoothstep(0.2, 0.36, road.r); road = mix(road, vec3(0.105, 0.102, 0.1), paint * smoothstep(0.52, 0.74, mid.r) * 0.8); // lane paint rubbed off in places` : ''}
       float tone = 0.62 + 0.92 * wide.g; tone *= 0.8 + 0.4 * mid.g;                     // old and newer tar, sun-bleached and dark areas
       road *= tone; road = mix(road, vec3(dot(road, vec3(0.333))) * vec3(1.16, 1.02, 0.86), 0.7 * smoothstep(0.45, 0.8, mid.r)); // brown dust film
-      ${lanes ? `float edge = min(vMapUv.x, 1.0 - vMapUv.x); road = mix(road, vec3(0.3, 0.215, 0.13) * (0.7 + 0.6 * mid.g), 0.75 * smoothstep(0.1, 0.0, edge - 0.13 * (mid.r - 0.45))); // sand drifting in from the sides` : ''}
+      ${lanes ? `float edge = min(vMapUv.x, 1.0 - vMapUv.x); road = mix(road, vec3(0.3, 0.215, 0.13) * (0.7 + 0.6 * mid.g), 0.75 * smoothstep(0.1, 0.0, edge - 0.13 * (mid.r - 0.45))); // sand drifting in from the sides
+      road *= mix(0.5, 1.0, smoothstep(0.0, 0.05, min(vMapUv.x, 1.0 - vMapUv.x))); // shade along the kerb` : ''}
       float px = length(fwidth(vGround)), near = 1.0 - smoothstep(0.009, 0.038, px);
       if (near > 0.0) { vec4 chip = texture2D(noiseTex, vGround / 0.46); float stone = 1.0 - smoothstep(0.35, 0.62, chip.b); // stone chips held in tar
         road *= mix(1.0, mix(0.7, 0.98 + 0.85 * chip.a * chip.a, stone), near * 0.8); }

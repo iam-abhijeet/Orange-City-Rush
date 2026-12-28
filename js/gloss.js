@@ -18,6 +18,9 @@ vec4 gloss(vec3 n, vec3 toEye, float rough, float f0, float lit, float skyline) 
 }`;
 // goes just before three writes the pixel; needs float shineRough, shineF0 and shineLine in scope
 export const GLOSS_APPLY = `
+  #ifdef PBR
+    outgoingLight *= vSurf.w; // ambient occlusion baked into the model
+  #endif
   if (shineRough < 0.92) {
     float lit = 0.0;
     #if NUM_DIR_LIGHTS > 0
@@ -30,7 +33,7 @@ export const GLOSS_APPLY = `
       vec3 back = (vec4(reflect(-toEye, normal), 0.0) * viewMatrix).xyz;
       vec3 mirror = g.rgb * mix(diffuseColor.rgb, vec3(1.0), pow(1.0 - clamp(dot(normal, toEye), 0.0, 1.0), 5.0) * (1.0 - shineRough)); // metal: tinted by its own colour, no diffuse light
       outgoingLight *= 1.0 - 0.12 * coat; outgoingLight += coat * diffuseColor.rgb * vec3(1.0, 0.72, 0.42) * lit * 1.3 * pow(max(dot(back, sun), 0.0), 9.0); // soft glow of the paint under the coat
-      outgoingLight = mix(mix(outgoingLight, g.rgb, g.a), mirror, metal);
+      outgoingLight = mix(mix(outgoingLight, g.rgb * vSurf.w, g.a), mirror * vSurf.w, metal);
     #else
     vec4 g = gloss(normal, toEye, shineRough, shineF0, lit, shineLine); outgoingLight = mix(outgoingLight, g.rgb, g.a); diffuseColor.a = mix(diffuseColor.a, 1.0, g.a);
     #endif
@@ -47,14 +50,15 @@ export function glossMaterial(params, { rough = 0.05, f0 = 0.05 } = {}) {
 export function pbrMaterial(params) {
   const m = new THREE.MeshLambertMaterial(params); m.defines = { PBR: 1 };
   m.onBeforeCompile = sh => {
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 surf; varying vec3 vSurf;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvSurf = surf;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vSurf;').replace('#include <map_fragment>', '#include <map_fragment>\nfloat shineRough = vSurf.x, shineLine = 0.3;'); addGloss(sh);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 surf; varying vec4 vSurf;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvSurf = surf;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vSurf;').replace('#include <map_fragment>', '#include <map_fragment>\nfloat shineRough = vSurf.x, shineLine = 0.3;'); addGloss(sh);
   };
   m.customProgramCacheKey = () => 'pbr'; return m;
 }
-// Gives a merged model its "surf" attribute from a table { colour: [roughness, metal, clear coat] }
-export function setSurfaces(g, table, other = [0.8, 0, 0]) {
-  const c = g.attributes.color, a = new Float32Array(c.count * 3), T = Object.entries(table).map(([k, v]) => [new THREE.Color(k), v]);
-  for (let i = 0; i < c.count; i++) { const x = c.getX(i), y = c.getY(i), z = c.getZ(i), t = T.find(([k]) => Math.abs(k.r - x) + Math.abs(k.g - y) + Math.abs(k.b - z) < 0.002); a.set(t ? t[1] : other, i * 3); }
-  g.setAttribute('surf', new THREE.BufferAttribute(a, 3)); return g;
+// Gives a merged model its "surf" attribute from a table { colour: [roughness, metal, clear coat] }; shade(x, y, z, ny) adds baked occlusion
+export function setSurfaces(g, table, shade = () => 1, other = [0.8, 0, 0]) {
+  const p = g.attributes.position, n = g.attributes.normal;
+  const c = g.attributes.color, a = new Float32Array(c.count * 4), T = Object.entries(table).map(([k, v]) => [new THREE.Color(k), v]);
+  for (let i = 0; i < c.count; i++) { const x = c.getX(i), y = c.getY(i), z = c.getZ(i), t = T.find(([k]) => Math.abs(k.r - x) + Math.abs(k.g - y) + Math.abs(k.b - z) < 0.002); a.set(t ? t[1] : other, i * 4); a[i * 4 + 3] = shade(p.getX(i), p.getY(i), p.getZ(i), n.getY(i)); }
+  g.setAttribute('surf', new THREE.BufferAttribute(a, 4)); return g;
 }

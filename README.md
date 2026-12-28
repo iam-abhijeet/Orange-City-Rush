@@ -48,6 +48,7 @@ A compact Nagpur with Wardha Road, Kamptee Road, Amravati Road, Inner Ring Road 
 - Normal maps drawn in code give depth to potholes, cracks, footpath tiles, windows, roof tiles and peeled paint. They fade out with distance to save speed.
 - Roughness maps decide what shines: puddles, Futala Lake, window glass and alloy wheels mirror the sky (`js/gloss.js`), while dust, plaster and tyres stay matt.
 - Vehicles use metal / roughness / clear-coat (PBR) materials: glossy paint, chrome bumpers, alloy rims, matt rubber and plastic.
+- Ambient occlusion: soft dark patches where vehicles, people, trees, lamps, stalls and buildings meet the ground (`js/contact.js`), plus shading baked into the vehicle models.
 - Trees, lamps, stalls, string lights and people are drawn with GPU instancing (`js/instancing.js`).
 - Vehicles are smooth high-poly models (`js/shapes.js`, `js/vehicles.js`) with a lighter version for distance. Progress is in [REPORT.md](REPORT.md).
 - Plain HTML and JavaScript modules (`index.html` and `js/`), no build step, served as is by GitHub Pages.

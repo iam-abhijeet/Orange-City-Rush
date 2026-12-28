@@ -8,6 +8,7 @@ import { Field, setView } from './instancing.js';
 import { NODES, SEGS, GRAPH, ROADS, AREAS, LANDMARKS, LAKE, ORANGE_STALLS, CHAI, METRO, METRO_STATIONS, WORLD, nodeWidth, nearestRoad, areaAt, inLake } from './map.js';
 import { roadMap, junctionMap, wallAgeMap, pavingMap, grassMap, wearMap, leafMap, barkMap, projected, asphaltMaterial, waterMaterial } from './surfaces.js';
 import { addGloss } from './gloss.js';
+import { staticContacts } from './contact.js';
 import { facadeAtlas, SignAtlas, textPlate } from './textures.js';
 
 // ---------------- colliders ----------------
@@ -127,6 +128,7 @@ function buildingMaterial({ map: atlas, normal }, { map: age, normal: ageNormal 
         vec3 paint = texelColor.rgb * vTint; vec3 aged = mix(paint, age.rgb * (0.45 + 0.55 * texelColor.rgb), worn);
         diffuseColor.rgb *= mix(texelColor.rgb * (1.0 - 0.1 * worn), aged, wall);
         if (!flatTop && !tiles) { float g = 1.0 - smoothstep(0.0, 1.5, vPos.y + (age.a - 0.3) * 1.2); diffuseColor.rgb *= mix(vec3(1.0), vec3(0.56, 0.52, 0.42), g * (office ? 0.5 : 0.85)); } // splash-back dirt at street level
+        if (!flatTop && !tiles) diffuseColor.rgb *= mix(0.6, 1.0, smoothstep(-0.1, 1.1, vPos.y)); // less sky light reaches the foot of a wall
         // depth: windows set back, sunshades and tiles standing out, peeled paint sunk in; only near enough to see it
         vec2 tilt = vec2(0.0); float bump = flatTop ? 0.0 : 1.0 - smoothstep(0.03, 0.09, length(fwidth(vPos)));
         float shineRough = 1.0, shineF0 = 0.09, shineLine = 0.42; // plaster is matt, window glass shines, dusty panes less
@@ -135,7 +137,7 @@ function buildingMaterial({ map: atlas, normal }, { map: age, normal: ageNormal 
       `).replace('#include <normal_fragment_maps>', `
         if (bump > 0.0) { vec3 side = normalize(cross(viewMatrix[1].xyz, normal)), up = cross(normal, side); normal = normalize(normal - tilt.x * side - tilt.y * up); }`); addGloss(sh);
   };
-  m.customProgramCacheKey = () => 'bldg4';
+  m.customProgramCacheKey = () => 'bldg5';
   return m;
 }
 
@@ -262,6 +264,7 @@ export class City {
       };
       add(c.b, this.mat.bldg, 'b'); add(c.p, this.mat.props, 'p'); add(c.s, this.mat.sign, 's');
     }
+    this.f.contact = staticContacts(this.group, this.col, (x, z) => Math.max(this.groundAt(x, z), 0.05));
     this.chunks.clear(); for (const k in this.f) this.f[k].build();
   }
   setShadows(on) { for (const m of this.staticMeshes) m.castShadow = on && m.name !== 's'; for (const k in this.f) this.f[k].setShadows(on); }
@@ -318,6 +321,11 @@ export class City {
       this.f.lamp.add(mat(x, 0, z, 0, ang, 0), { lift: 3.5 });
       this.col.addCircle(x, z, 0.25, 7, 'lamp');
     }
+  }
+  // height of the paving under a point: footpath, road or bare ground (looks only, the game itself is flat)
+  groundAt(x, z) {
+    let h = 0; for (const s of SEGS) { const rx = x - s.ax, rz = z - s.az, t = rx * s.dx + rz * s.dz; if (t < 0 || t > s.len) continue; const d = Math.abs(rx * s.dz - rz * s.dx) - s.w / 2; if (d < 0) return 0.03; if (d < 3.2 && t > this.clear(s.a) && t < s.len - this.clear(s.b)) h = 0.16; }
+    return h;
   }
   clear(k) { return GRAPH[k].length > 1 ? nodeWidth(k) / 2 + 3.5 : 0; }
 

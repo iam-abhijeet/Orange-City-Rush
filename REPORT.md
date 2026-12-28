@@ -189,3 +189,29 @@ The heaviest case is a view filled with road: 220 to 283 ms on Medium, 300 to 34
 **Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions. Collision map identical.
 
 **Not tested:** real iPhone or PC FPS and memory, touch on a real phone, full 3-minute rounds.
+
+## Step 8: ambient occlusion (built, waiting for approval)
+
+**Changed**
+- Soft dark patches lie under vehicles, each nearby tyre, people, trees, lamps, stalls, pillars and buildings (`js/contact.js`). They are worked out by formula and drawn with instancing: one draw call for things that stand still, one for things that move.
+- Vehicle models have baked shading: darker under the sills, on faces that look down and deep inside the rims.
+- The foot of walls and the road edge along the kerb are slightly darker.
+- Fixed on the way: people walked with their feet sunk 16 cm into the footpath. They now stand on it. This changes the look only, not the game rules.
+
+**Not changed**
+- This is not a full-screen AO pass (SSAO), which costs too much on phones. Corners under balconies and between a building and its roof have no extra shading.
+- The patches fade out between 55 and 95 m (people at 60 m).
+- When a vehicle does a wheelie, its patch stays the same.
+
+**Benchmark** (average of the same 4 places; 1280x720, software rendering on a cloud CPU with no graphics card)
+
+| Quality | FPS before / after | Frame ms before / after | Triangles | Draw calls |
+|---|---|---|---|---|
+| Medium (phone) | 3.9 / 3.9 | 254 / 254 | 253k, same | 131 / 133 |
+| High (PC) | 3.2 / 3.2 | 311 / 311 | 301k, same | 131 / 133 |
+
+"Before" is step 7, measured next to step 8. These numbers do not predict FPS on a phone or PC.
+
+**Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions. Collision map identical.
+
+**Not tested:** real iPhone or PC FPS and memory, touch on a real phone, full 3-minute rounds.
