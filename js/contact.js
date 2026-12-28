@@ -3,6 +3,7 @@
 // [soft edge in metres, darkness, corner radius].
 import * as THREE from 'three';
 import { Field } from './instancing.js';
+import { flat } from './mirror.js';
 
 const FADE = [55, 95]; // metres over which the patches disappear
 export const flatSquare = () => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, -1, -1, 0, 1, 1, 0, 1, 1, 0, -1], 3)); g.setIndex([0, 1, 2, 0, 2, 3]); return g; };
@@ -38,7 +39,7 @@ export function staticContacts(parent, col, groundAt) {
 // vehicles and people, rewritten every frame
 export class MovingContacts {
   constructor(scene, max = 420) {
-    this.max = max; const im = this.im = new THREE.InstancedMesh(flatSquare(), material(), max); im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.count = 0; im.frustumCulled = false; im.renderOrder = 1; im.name = 'contacts'; scene.add(im);
+    this.max = max; const im = this.im = new THREE.InstancedMesh(flatSquare(), material(), max); im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.count = 0; im.frustumCulled = false; im.renderOrder = 1; im.name = 'contacts'; flat(im); scene.add(im);
   }
   add(...a) { const im = this.im; if (im.count < this.max) patch(im.instanceMatrix.array, im.count++ * 16, ...a); }
   begin() { this.im.count = 0; }

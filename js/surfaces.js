@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { rng, TAU } from './util.js';
 import { addGloss } from './gloss.js';
 import { SKY } from './sky.js';
+import { mirrored } from './mirror.js';
 import { HOT_READ, HOT_ADD } from './lights.js';
 
 function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
@@ -230,9 +231,11 @@ export function asphaltMaterial({ map, normal }, lanes) {
         vec2 s = mix(a.xy, ${lanes ? 'vec2(-b.x, b.y)' : 'vec2(b.y, -b.x)'}, pick) * 2.0 * bump * dry;
         tilt = ${lanes ? 's.x * vec2(vAlong.y, -vAlong.x) - s.y * vAlong' : 's'}; // slope along world x and z
       }
+      float damp = smoothstep(0.56, 0.36, mid.g * 0.7 + wide.r * 0.3); // stretches still wet from the rain: a dull, blurred mirror
+      if (damp > 0.0 && shineRough > 0.3) { shineRough = mix(shineRough, 0.24, damp); shineF0 = mix(shineF0, 0.1, damp); road *= 1.0 - 0.22 * damp; tilt *= 1.0 - 0.6 * damp; }
       diffuseColor.rgb *= road;`).replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(-tilt.x, 1.0, -tilt.y, 0.0)).xyz);'); addGloss(sh);
   };
-  m.customProgramCacheKey = () => 'asphalt' + lanes; return m;
+  m.customProgramCacheKey = () => 'asphalt' + lanes; return mirrored(m);
 }
 
 // ---------------- lake ----------------
@@ -247,5 +250,5 @@ export function waterMaterial(params) {
       vec2 tilt = (texture2D(slopeTex, vGround / 9.0 + vec2(time * 0.02, time * 0.013)).rg + texture2D(slopeTex, vGround.yx / 14.0 - vec2(time * 0.012, time * 0.018)).rg - 1.004) * 0.35;
       float shineRough = 0.1, shineF0 = 0.05, shineLine = 0.0; diffuseColor.rgb *= mix(1.0, 0.3, night); // deep water goes dark at night`).replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(-tilt.x, 1.0, -tilt.y, 0.0)).xyz);'); addGloss(sh);
   };
-  m.customProgramCacheKey = () => 'water'; return m;
+  m.customProgramCacheKey = () => 'water'; return mirrored(m);
 }

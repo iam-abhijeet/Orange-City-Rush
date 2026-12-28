@@ -330,3 +330,34 @@ In the usual 4 places, where few headlights are in view, the evening result is w
 **Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions. Collision map identical. Loading with the real game loop and switching the sky: 0 errors. Automatic quality with a pretended 24 FPS: beams off first, then Low; with a pretended 58 FPS: nothing changes.
 
 **Not tested:** real iPhone or PC FPS, how the beams look in motion on a real screen, touch on a real phone, full 3-minute rounds.
+
+## Step 13: planar reflections (built, waiting for approval)
+
+**Changed**
+- Puddles and the lake show the real city: houses, vehicles, people, neon signs, string lights (`js/mirror.js`). Before, they only showed the sky.
+- New damp stretches on the road with a soft, blurred sheen of shop lights and signs.
+- No ray tracing: the city is drawn a second time, small (34% of screen size on Medium, 45% on High), from a camera mirrored below the water.
+- To save time the reflection is redrawn on every second frame, leaves out houses beyond 90 m (Medium) or 140 m (High), and leaves out thin wires.
+- As asked, it switches off early when the game is slow: with automatic quality, below 50 FPS the beams go first, then the reflections, and only then the whole quality.
+
+**Not changed**
+- Footpaths and window glass do not mirror the city.
+- Headlight beams and their light on the road are not in the reflection.
+- Low quality has no reflections, only the sky in the water as before.
+
+**Benchmark** (1280x720, software rendering on a cloud CPU with no graphics card, night)
+
+| Place | Medium (phone) ms, step 12 / 13 | High (PC) ms, step 12 / 13 |
+|---|---|---|
+| Zero Mile | 377 / 381 | 467 / 462 |
+| Road | 415 / 527 | 502 / 570 |
+| Market | 297 / 334 | 343 / 371 |
+| Civil Lines | 298 / 304 | 326 / 352 |
+| Average | 347 / 387 (+11%) | 410 / 439 (+7%) |
+| Average FPS | 2.9 / 2.6 | 2.4 / 2.3 |
+
+Runs differ by several percent; an earlier pair of runs gave +14% and +10%. A reflection redraw is 45 to 100 draw calls and 107,000 to 333,000 triangles. These numbers do not predict FPS on a phone or PC.
+
+**Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions. Collision map identical. Loading with the real game loop and switching the sky: 0 errors. Automatic quality with a pretended 24 FPS: beams off, reflections off, then Low; with a pretended 58 FPS: nothing changes.
+
+**Not tested:** real iPhone or PC FPS, how the reflections move on a real screen, touch on a real phone, full 3-minute rounds.

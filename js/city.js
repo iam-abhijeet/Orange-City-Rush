@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { leafShade } from './shade.js';
 import { hot, NEON, neonFrame, lightPools } from './lights.js';
 import { SKY } from './sky.js';
+import { flat } from './mirror.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { R, rng, mat, Batch, bake, merge, segDist, clamp, blobGeo, taperTube, TAU } from './util.js';
 import { gridGeo, flip, tube } from './shapes.js';
@@ -282,14 +283,19 @@ export class City {
     }
     this.f.contact = staticContacts(this.group, this.col, (x, z) => Math.max(this.groundAt(x, z), 0.05));
     this.f.pool = lightPools(this.group, this.lampSpots, this.shops, (x, z) => Math.max(this.groundAt(x, z), 0.05));
-    this.chunks.clear(); for (const k in this.f) this.f[k].build(); const shade = leafShade(); for (const L of this.f.crown.levels) for (const p of L.meshes) p.im.customDepthMaterial = shade;
+    this.chunks.clear(); for (const k in this.f) this.f[k].build(); const shade = leafShade(); for (const L of this.f.crown.levels) for (const p of L.meshes) p.im.customDepthMaterial = shade; for (const k of ['contact', 'pool']) flat(this.f[k].levels[0].meshes[0].im);
   }
   setLamps() { const k = SKY.lamps.value; this.mat.sign.emissiveIntensity = 0.25 + 0.6 * k; this.mat.bulb.color.setScalar(0.6 + 1.9 * k); } // sign boards and string lights
+  // for the mirror picture: only houses within `far` metres, no wires
+  hideFar(eye, far) {
+    const off = []; for (const m of this.staticMeshes) { const s = m.geometry.boundingSphere || (m.geometry.computeBoundingSphere(), m.geometry.boundingSphere); if (m.visible && Math.hypot(s.center.x - eye.x, s.center.z - eye.z) - s.radius > far) off.push(m); }
+    for (const L of this.f.wire.levels) for (const p of L.meshes) if (p.im.visible) off.push(p.im); for (const m of off) m.visible = false; return () => { for (const m of off) m.visible = true; };
+  }
   setShadows(level) { for (const m of this.staticMeshes) m.castShadow = level > 1 && m.name !== 's'; for (const k in this.f) this.f[k].setShadows(level > 0); } // 1 = trees, lamps and stalls only, 2 = houses too
 
   buildGround() {
     const g = new THREE.PlaneGeometry(WORLD * 2.6, WORLD * 2.6); g.rotateX(-Math.PI / 2);
-    const m = new THREE.Mesh(g, this.mat.ground); m.receiveShadow = true; m.name = 'ground'; m.renderOrder = 4; this.group.add(m); // big flat layers are drawn last, so nothing hidden under them is shaded
+    const m = new THREE.Mesh(g, this.mat.ground); m.receiveShadow = true; m.name = 'ground'; flat(m); m.renderOrder = 4; this.group.add(m); // big flat layers are drawn last, so nothing hidden under them is shaded
     // perimeter tree wall
     for (let i = 0; i < 4; i++) for (let t = -WORLD; t <= WORLD; t += 14) {
       const e = WORLD + 6 + this.R() * 10; const [x, z] = [[t, -e], [e, t], [t, e], [-e, t]][i]; this.tree(x, z, 1.4 + this.R() * 0.6, false);
@@ -330,11 +336,11 @@ export class City {
       for (let i = -s.w / 2 + 1; i < s.w / 2 - 0.5; i += 1.4) sb.add(G.box, mat(x + dx * d + px * i, 0.06, z + dz * d + pz * i, 0, ang, 0, 0.7, 0.02, 3), '#f6f3ea');
     }
     const rg = rb.build(); { const n = rg.attributes.position.count, k = n / SEGS.length, a = new Float32Array(n * 2); for (let i = 0; i < n; i++) { const s = SEGS[i / k | 0]; a[i * 2] = s.dx; a[i * 2 + 1] = s.dz; } rg.setAttribute('along', new THREE.BufferAttribute(a, 2)); } // road direction, for the normal map
-    const rm = new THREE.Mesh(rg, this.mat.road); rm.receiveShadow = true; rm.name = 'roads'; rm.renderOrder = 3; this.group.add(rm);
+    const rm = new THREE.Mesh(rg, this.mat.road); rm.receiveShadow = true; rm.name = 'roads'; flat(rm); rm.renderOrder = 3; this.group.add(rm);
     rm.material.polygonOffset = true; rm.material.polygonOffsetFactor = -1; rm.material.polygonOffsetUnits = -2;
-    const jm = new THREE.Mesh(jb.build(), this.mat.junction); jm.receiveShadow = true; jm.name = 'junctions'; jm.renderOrder = 2; this.group.add(jm); jm.material.polygonOffset = true; jm.material.polygonOffsetFactor = -1; jm.material.polygonOffsetUnits = -2;
-    const pm = new THREE.Mesh(pb.build(), this.mat.pave); pm.receiveShadow = true; pm.name = 'footpaths'; pm.renderOrder = 1; this.group.add(pm);
-    const sm = new THREE.Mesh(sb.build(), this.mat.props); sm.receiveShadow = true; sm.name = 'sidewalks'; this.group.add(sm);
+    const jm = new THREE.Mesh(jb.build(), this.mat.junction); jm.receiveShadow = true; jm.name = 'junctions'; flat(jm); jm.renderOrder = 2; this.group.add(jm); jm.material.polygonOffset = true; jm.material.polygonOffsetFactor = -1; jm.material.polygonOffsetUnits = -2;
+    const pm = new THREE.Mesh(pb.build(), this.mat.pave); pm.receiveShadow = true; pm.name = 'footpaths'; flat(pm); pm.renderOrder = 1; this.group.add(pm);
+    const sm = new THREE.Mesh(sb.build(), this.mat.props); sm.receiveShadow = true; sm.name = 'sidewalks'; flat(sm); this.group.add(sm);
     for (const [x, z, ang] of this.lampSpots) {
       this.f.lamp.add(mat(x, 0, z, 0, ang, 0), { lift: 3.5 });
       this.col.addCircle(x, z, 0.25, 7, 'lamp');
@@ -542,7 +548,7 @@ export class City {
     { const { x, z, rx, rz } = LAKE; const c = this.chunk(x, z);
       const wg = new THREE.CircleGeometry(1, 48); wg.rotateX(-Math.PI / 2);
       const water = new THREE.Mesh(wg, waterMaterial({ color: 0x2f7f9c, transparent: true, opacity: 0.94 })); this.anims.push(t => { water.material.time.value = t; });
-      water.scale.set(rx, 1, rz); water.position.set(x, 0.12, z); water.receiveShadow = true; water.name = 'lake'; this.group.add(water);
+      water.scale.set(rx, 1, rz); water.position.set(x, 0.12, z); water.receiveShadow = true; water.name = 'lake'; flat(water); this.group.add(water);
       for (let i = 0; i < 64; i++) { const a = i / 64 * TAU, a2 = (i + 1) / 64 * TAU; const px = x + Math.cos(a) * (rx + 0.6), pz = z + Math.sin(a) * (rz + 0.6), qx = x + Math.cos(a2) * (rx + 0.6), qz = z + Math.sin(a2) * (rz + 0.6); const L = Math.hypot(qx - px, qz - pz) + 0.2; const ang = Math.atan2(qx - px, qz - pz);
         c.p.add(G.rbox, mat((px + qx) / 2, 0.35, (pz + qz) / 2, 0, ang, 0, 1.2, 0.7, L), '#b8ad9a');
         const ox = x + Math.cos(a) * (rx + 5), oz = z + Math.sin(a) * (rz + 5), ox2 = x + Math.cos(a2) * (rx + 5), oz2 = z + Math.sin(a2) * (rz + 5);

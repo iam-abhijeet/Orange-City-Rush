@@ -6,6 +6,9 @@ import { SKY, SKY_UV } from './sky.js';
 export const GLOSS_GLSL = `
 uniform sampler2D skyMap; uniform vec3 sun, glow, town; uniform float lamps;
 ${SKY_UV}
+#ifdef MIRROR
+  uniform sampler2D mirrorMap; uniform float mirrorOn; varying vec4 vMirror; // the city upside down, from mirror.js
+#endif
 // reflected light (rgb) and how much of it the surface returns (a); lit = share of sunlight that is not in shadow; skyline = how high the houses across the street hide the sky
 vec4 gloss(vec3 n, vec3 toEye, float rough, float f0, float lit, float skyline) {
   float smoothness = 1.0 - rough, nv = clamp(dot(n, toEye), 0.0, 1.0);
@@ -13,6 +16,12 @@ vec4 gloss(vec3 n, vec3 toEye, float rough, float f0, float lit, float skyline) 
   vec3 r = (vec4(reflect(-toEye, n), 0.0) * viewMatrix).xyz; float h = max(r.y, 0.0), b = rough * 0.5;
   vec3 c = min(textureLod(skyMap, skyUv(vec3(r.x, max(r.y, 0.03), r.z)), 1.0 + rough * 7.0).rgb, vec3(3.0));
   if (skyline > 0.0) c = mix(town, c, smoothstep(-0.25 * skyline, skyline, h + 0.02 * sin(r.x * 23.0) + 0.02 * sin(r.z * 31.0))) * mix(0.4, 1.0, smoothstep(-0.12 - b, 0.02 + b, r.y)); // houses, then the darker ground
+  #ifdef MIRROR
+    if (mirrorOn > 0.5) {
+      vec2 uv = vMirror.xy / vMirror.w + (n.xy - viewMatrix[1].xy) * vec2(0.35, 0.6), rim = min(uv, 1.0 - uv); // waves and ripples bend the picture
+      c = mix(c, min(textureLod(mirrorMap, uv, rough * 9.0).rgb, vec3(5.0)), smoothstep(0.0, 0.04, min(rim.x, rim.y)));
+    }
+  #endif
   float a = max(rough * rough, 0.02), p = 0.5 / (a * a); p = min(p, 900.0);
   c += glow * min((p + 1.0) * 0.4, 26.0) * pow(max(dot(r, sun), 0.0), p) * lit;
   return vec4(c, F);
@@ -41,7 +50,11 @@ export const GLOSS_APPLY = `
     #endif
   }
   #include <opaque_fragment>`;
-export function addGloss(sh) { Object.assign(sh.uniforms, SKY); sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + GLOSS_GLSL).replace('#include <opaque_fragment>', GLOSS_APPLY); }
+export function addGloss(sh) {
+  Object.assign(sh.uniforms, SKY);
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n#ifdef MIRROR\n  uniform mat4 mirrorView; uniform float mirrorY; varying vec4 vMirror;\n#endif').replace('#include <begin_vertex>', '#include <begin_vertex>\n#ifdef MIRROR\n  { vec4 w = modelMatrix * vec4(position, 1.0); vMirror = mirrorView * vec4(w.x, mirrorY, w.z, 1.0); }\n#endif');
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + GLOSS_GLSL).replace('#include <opaque_fragment>', GLOSS_APPLY);
+}
 // Lambert material with one roughness
 export function glossMaterial(params, { rough = 0.05, f0 = 0.05 } = {}) {
   const m = new THREE.MeshLambertMaterial(params);

@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { SKY } from './sky.js';
 import { flatSquare } from './contact.js';
+import { flat } from './mirror.js';
 
 const REACH = 19, FADE = [55, 85], R0 = 0.09, SPREAD = 0.1; // metres; SPREAD = growth of the radius per metre
 // where the lamps sit: [half distance between them, height, forward]
@@ -58,7 +59,7 @@ export class Beams {
   constructor(scene, max = 60) {
     this.max = max; this.on = true; this.time = { value: 0 }; this.turn = 0;
     const make = (geo, material, name, attr, size, order) => {
-      const im = new THREE.InstancedMesh(geo, material, max); im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.count = 0; im.frustumCulled = false; im.renderOrder = order; im.name = name;
+      const im = new THREE.InstancedMesh(geo, material, max); im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.count = 0; im.frustumCulled = false; im.renderOrder = order; im.name = name; flat(im);
       const at = new THREE.InstancedBufferAttribute(new Float32Array(max * size), size); at.setUsage(THREE.DynamicDrawUsage); geo.setAttribute(attr, at); im.extra = at; scene.add(im); return im;
     };
     this.cones = make(cone(), beamMaterial(this.time), 'beams', 'aBeam', 2, 3); this.pools = make(flatSquare(), poolMaterial(), 'beamPools', 'aPool', 3, 1);
