@@ -12,6 +12,7 @@ import { Input } from './input.js';
 import { Sfx } from './audio.js';
 import { SkyDome, MOODS, SKY } from './sky.js';
 import { MovingContacts } from './contact.js';
+import { Post } from './post.js';
 import { onScreen } from './instancing.js';
 import { LANDMARKS, ORANGE_STALLS, LAKE, AREAS, CHAI, TRAFFIC_COPS, areaAt } from './map.js';
 import { PAINTS } from './vehicles.js';
@@ -32,9 +33,9 @@ const ROUND = 180; // 3-minute score attack
 class Game {
   constructor() {
     this.canvas = $('gl');
-    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: !MOBILE, powerPreference: 'high-performance', stencil: false });
+    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
     installSoftShadows(); this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.scene = new THREE.Scene();
+    this.scene = new THREE.Scene(); this.post = new Post(this.renderer);
     this.camera = new THREE.PerspectiveCamera(60, 1, 0.25, 400);
     this.input = new Input(this.canvas); this.sfx = new Sfx();
     this.qAuto = true; this.q = MOBILE ? 1 : 2; this.fpsWin = []; this.lowCount = 0; this.showFps = false; this.mood = 'evening';
@@ -50,7 +51,7 @@ class Game {
     const M = MOODS[key] || MOODS.evening; this.mood = MOODS[key] ? key : 'evening'; const soft = this.skyDome.use(this.mood);
     this.horizon.copy(M.fog); this.scene.fog.color.copy(M.fog); this.sun.color.copy(M.light); this.sun.intensity = M.power;
     this.hemi.color.setRGB(1, 1, 1).lerp(soft, M.softMix); if (M.night) this.hemi.color.multiply(M.fallback).multiplyScalar(1.4); this.hemi.groundColor.copy(M.ground); this.hemi.intensity = M.soft;
-    setSoftness(this.sun, this.sun.shadow.camera.right, this.mood); if (this.player) this.placeSun(this.player.x, this.player.z);
+    if (this.city && this.city.mat.sign) this.city.setLamps(); setSoftness(this.sun, this.sun.shadow.camera.right, this.mood); if (this.player) this.placeSun(this.player.x, this.player.z);
     for (const b of document.querySelectorAll('.skyOpt button')) b.classList.toggle('on', b.dataset.sky === this.mood);
   }
   setupScene() {
@@ -72,7 +73,7 @@ class Game {
     const bar = $('loadBar'), msg = $('loadMsg');
     try { await Promise.race([document.fonts.load(`800 40px "Baloo 2"`), new Promise(r => setTimeout(r, 1800))]); } catch (e) { }
     this.city = new City(this.scene); await this.city.build((m, p) => { msg.textContent = m; bar.style.width = (p * 100) + '%'; });
-    this.col = this.city.col; this.hud = new HUD(this.city);
+    this.city.setLamps(); this.col = this.city.col; this.hud = new HUD(this.city);
     const fix = [];
     for (const [x, z] of TRAFFIC_COPS) fix.push(['traffic', x, z, Math.atan2(-x, -z)]);
     for (const [x, z, a] of CHAI) fix.push(['chai', x - Math.sin(a) * 1.3, z - Math.cos(a) * 1.3, a]);
@@ -211,11 +212,12 @@ class Game {
     if (this.city) this.city.update(this.time, this.camera, this.sunDir, QUALITY[this.q].lod);
     this.sky.position.copy(this.camera.position);
     if (this.city && this.peds) this.updateContacts();
-    const t2 = performance.now(); this.renderer.render(this.scene, this.camera); this.renMs = damp(this.renMs || 0, performance.now() - t2, 5, dt);
+    const t2 = performance.now(); this.draw(); this.renMs = damp(this.renMs || 0, performance.now() - t2, 5, dt);
     const ms = performance.now() - t0; this.frameMs.push(raw * 1000); if (this.frameMs.length > 240) this.frameMs.shift(); this.cpuMs = damp(this.cpuMs || ms, ms, 5, dt);
-    if (this.showFps && this.state === 'play') { this.fpsT = (this.fpsT || 0) + dt; if (this.fpsT > 0.5) { this.fpsT = 0; const a = this.frameMs.slice(-60); const f = 1000 / (a.reduce((x, y) => x + y, 0) / a.length); $('fps').textContent = `${f.toFixed(0)} fps · ${this.renderer.info.render.calls} draws · ${QUALITY[this.q].name}`; } }
+    if (this.showFps && this.state === 'play') { this.fpsT = (this.fpsT || 0) + dt; if (this.fpsT > 0.5) { this.fpsT = 0; const a = this.frameMs.slice(-60); const f = 1000 / (a.reduce((x, y) => x + y, 0) / a.length); $('fps').textContent = `${f.toFixed(0)} fps · ${this.post.drawn.calls} draws · ${QUALITY[this.q].name}`; } }
     this.autoQuality(raw);
   }
+  draw() { this.post.render(this.scene, this.camera, this.q > 0 ? MOODS[this.mood].bloom : 0, MOBILE ? 0 : 4); }
   // soft dark patches under everything that moves
   updateContacts() {
     const C = this.contacts, eye = this.camera.position; C.begin();
@@ -604,7 +606,7 @@ const _cv = new THREE.Vector3();
 const game = new Game();
 window.ocr = {
   game, ready: false,
-  stats() { const g = game, a = g.frameMs.slice(-120), sorted = [...a].sort((x, y) => x - y); const info = g.renderer.info; return { state: g.state, quality: QUALITY[g.q].name, updMs: g.updMs, renMs: g.renMs, fps: a.length ? 1000 / (a.reduce((x, y) => x + y, 0) / a.length) : 0, p95ms: sorted[Math.floor(sorted.length * 0.95)] || 0, cpuMs: g.cpuMs, calls: info.render.calls, tris: info.render.triangles, geos: info.memory.geometries, textures: info.memory.textures, pr: g.renderer.getPixelRatio() }; },
+  stats() { const g = game, a = g.frameMs.slice(-120), sorted = [...a].sort((x, y) => x - y); const info = g.renderer.info; return { state: g.state, quality: QUALITY[g.q].name, updMs: g.updMs, renMs: g.renMs, fps: a.length ? 1000 / (a.reduce((x, y) => x + y, 0) / a.length) : 0, p95ms: sorted[Math.floor(sorted.length * 0.95)] || 0, cpuMs: g.cpuMs, calls: g.post.drawn.calls, tris: g.post.drawn.triangles, geos: info.memory.geometries, textures: info.memory.textures, pr: g.renderer.getPixelRatio() }; },
   player() { const p = game.player, r = game.run; return p ? { x: p.x, z: p.z, y: p.y, heading: p.heading, speed: p.speed, vehicle: p.vehicle ? { type: p.vehicle.type, speed: p.vehicle.speed, x: p.vehicle.pos.x, z: p.vehicle.pos.z } : null, ...r, area: (areaAt(p.x, p.z) || ['-'])[0], prompt: game.prompt } : null; },
   force(o) { game.forced = o; }, teleport(x, z, h = 0) { const p = game.player; if (p.vehicle) { p.vehicle.place(x, z, h); } p.x = x; p.z = z; p.heading = h; game.cam.yaw = h; },
   heat(h) { game.addHeat(h); }, setQuality(q) { game.qAuto = q === 'auto'; if (q !== 'auto') { game.q = q; game.applyQuality(); } },

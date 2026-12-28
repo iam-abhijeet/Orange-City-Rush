@@ -2,6 +2,8 @@
 import * as THREE from 'three';
 import { rng, TAU } from './util.js';
 import { addGloss } from './gloss.js';
+import { SKY } from './sky.js';
+import { HOT_READ, HOT_ADD } from './lights.js';
 
 function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
 function finish(t, aniso = 2) { t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t; }
@@ -176,15 +178,16 @@ export function barkMap() {
 export function projected(map, { size, blend = false, strength = 1, vertexColors = true }) {
   const m = new THREE.MeshLambertMaterial({ vertexColors }); const f = n => n.toFixed(4), s = Array.isArray(size) ? size : [size, size];
   m.onBeforeCompile = sh => {
-    sh.uniforms.wearTex = { value: map };
+    sh.uniforms.wearTex = { value: map }; sh.uniforms.lamps = SKY.lamps;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vObjP; varying vec3 vObjN;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvObjP = position; vObjN = normal;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D wearTex; varying vec3 vObjP; varying vec3 vObjN;').replace('#include <color_fragment>', `#include <color_fragment>
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D wearTex; uniform float lamps; varying vec3 vObjP; varying vec3 vObjN;').replace('#include <color_fragment>', `#include <color_fragment>
       { vec3 q = vObjP / vec3(${f(s[0])}, ${f(s[1])}, ${f(s[0])}); vec3 an = abs(vObjN); float w;
       ${blend ? 'an = an * an * an; an /= an.x + an.y + an.z; w = texture2D(wearTex, q.zy).g * an.x + texture2D(wearTex, q.xz).g * an.y + texture2D(wearTex, q.xy).g * an.z;'
         : 'w = texture2D(wearTex, an.y > max(an.x, an.z) ? q.xz : an.x > an.z ? q.zy : q.xy).g;'}
-      diffuseColor.rgb *= mix(1.0, w / 0.235, ${f(strength)}); }`);
+      diffuseColor.rgb *= mix(1.0, w / 0.235, ${f(strength)}); }
+      ${vertexColors ? HOT_READ : ''}`); if (vertexColors) sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', HOT_ADD);
   };
-  m.customProgramCacheKey = () => 'proj' + s + blend + strength; return m;
+  m.customProgramCacheKey = () => 'proj' + s + blend + strength + vertexColors; return m;
 }
 
 // ---------------- procedural noise ----------------

@@ -2,6 +2,8 @@
 // Static geometry is merged per 100 m chunk (3 meshes per chunk) so frustum culling keeps draw calls low.
 import * as THREE from 'three';
 import { leafShade } from './shade.js';
+import { hot, NEON, neonFrame, lightPools } from './lights.js';
+import { SKY } from './sky.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { R, rng, mat, Batch, bake, merge, segDist, clamp, blobGeo, taperTube, TAU } from './util.js';
 import { gridGeo, flip, tube } from './shapes.js';
@@ -118,11 +120,12 @@ function buildingMaterial({ map: atlas, normal }, { map: age, normal: ageNormal 
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D ageTex, slopeTex, ageSlope; varying vec3 vPos; varying vec3 vTint; varying vec2 vAoff;')
       .replace('#include <map_fragment>', `
         vec2 fu = fract(vMapUv);
-        vec2 cuv = vAoff + 0.5 * (0.012 + fu * 0.976);
+        float house = floor(vAoff.x + 0.001); vec2 aoff2 = vec2(vAoff.x - house, vAoff.y); // whole part = number of the house, rest = place in the atlas
+        vec2 cuv = aoff2 + 0.5 * (0.012 + fu * 0.976);
         vec4 texelColor = textureGrad(map, cuv, dFdx(vMapUv) * 0.49, dFdy(vMapUv) * 0.49);
-        bool flatTop = vAoff.x > 0.7; if (flatTop) texelColor = vec4(0.82, 0.8, 0.76, 1.0); // roof slabs and plain strips
+        bool flatTop = aoff2.x > 0.7; if (flatTop) texelColor = vec4(0.82, 0.8, 0.76, 1.0); // roof slabs and plain strips
         float wall = smoothstep(0.6, 0.9, texelColor.a);
-        bool office = vAoff.x > 0.4 && vAoff.y > 0.4, tiles = vAoff.x > 0.4 && !flatTop && !office;
+        bool office = aoff2.x > 0.4 && aoff2.y > 0.4, tiles = aoff2.x > 0.4 && !flatTop && !office;
         // old paint: 4 bays x 4 floors of stains, streaks, peeled plaster and brick
         vec2 auv = flatTop ? vPos.xz / 13.0 : tiles ? vMapUv / vec2(5.0, 6.0) : vMapUv * 0.25;
         vec4 age = texture2D(ageTex, auv); float worn = age.a * (office ? 0.3 : tiles ? 0.45 : 1.0);
@@ -130,15 +133,27 @@ function buildingMaterial({ map: atlas, normal }, { map: age, normal: ageNormal 
         diffuseColor.rgb *= mix(texelColor.rgb * (1.0 - 0.1 * worn), aged, wall);
         if (!flatTop && !tiles) { float g = 1.0 - smoothstep(0.0, 1.5, vPos.y + (age.a - 0.3) * 1.2); diffuseColor.rgb *= mix(vec3(1.0), vec3(0.56, 0.52, 0.42), g * (office ? 0.5 : 0.85)); } // splash-back dirt at street level
         if (!flatTop && !tiles) diffuseColor.rgb *= mix(0.6, 1.0, smoothstep(-0.1, 1.1, vPos.y)); // less sky light reaches the foot of a wall
+        // lights inside: every window has its own lamp, colour and curtain, and some are dark
+        vec3 inside = vec3(0.0);
+        if (!flatTop && !tiles) {
+          vec3 dice = fract(sin(vec3(1.0, 2.0, 3.0) * 17.3 + dot(vec3(floor(vMapUv), house), vec3(12.9898, 78.233, 37.719))) * 43758.5453); float glassy = 1.0 - smoothstep(0.42, 0.56, texelColor.a);
+          if (aoff2.y < 0.4) inside = texelColor.rgb * vec3(1.0, 0.8, 0.52) * step(0.12, dice.x) * (1.4 + 1.0 * dice.y) * step(0.08, fu.x) * step(fu.x, 0.92) * step(fu.y, 0.415); // open shop under its shutter
+          else if (dice.x < (office ? 0.36 : 0.42)) {
+            vec3 tone = office ? mix(vec3(0.72, 0.9, 1.0), vec3(1.0, 0.86, 0.62), step(0.75, dice.y)) : dice.y < 0.25 ? vec3(0.75, 0.93, 1.0) : mix(vec3(1.0, 0.56, 0.22), vec3(1.0, 0.76, 0.42), dice.z); // tube light or bulb
+            float folds = office ? 0.75 + 0.25 * step(0.5, fract(fu.y * 14.0)) : mix(1.0, 0.55 + 0.25 * sin(fu.x * 110.0), smoothstep(0.1, 0.2, abs(fu.x - 0.35 - 0.3 * dice.z))); // blinds, drawn curtains
+            inside = tone * glassy * folds * (office ? 0.75 : dice.y < 0.25 ? 0.7 : 1.0) * (0.55 + 0.75 * smoothstep(0.25, 0.8, fu.y)) * (0.7 + 0.9 * dice.z);
+          }
+          inside *= lamps * lamps * 0.82;
+        }
         // depth: windows set back, sunshades and tiles standing out, peeled paint sunk in; only near enough to see it
         vec2 tilt = vec2(0.0); float bump = flatTop ? 0.0 : 1.0 - smoothstep(0.03, 0.09, length(fwidth(vPos)));
         float shineRough = 1.0, shineF0 = 0.09, shineLine = 0.42; // plaster is matt, window glass shines, dusty panes less
         if (!flatTop && !tiles) shineRough = mix(1.0, office ? 0.05 + 0.25 * age.a : 0.08 + 0.7 * age.a, 1.0 - smoothstep(0.42, 0.56, texelColor.a));
         if (bump > 0.0) tilt = ((texture2D(slopeTex, cuv).rg - 0.502) * 2.0 + (office || tiles ? vec2(0.0) : (texture2D(ageSlope, auv).rg - 0.502) * 2.0 * wall)) * bump;
       `).replace('#include <normal_fragment_maps>', `
-        if (bump > 0.0) { vec3 side = normalize(cross(viewMatrix[1].xyz, normal)), up = cross(normal, side); normal = normalize(normal - tilt.x * side - tilt.y * up); }`); addGloss(sh);
+        if (bump > 0.0) { vec3 side = normalize(cross(viewMatrix[1].xyz, normal)), up = cross(normal, side); normal = normalize(normal - tilt.x * side - tilt.y * up); }`).replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += inside;'); addGloss(sh);
   };
-  m.customProgramCacheKey = () => 'bldg5';
+  m.customProgramCacheKey = () => 'bldg6';
   return m;
 }
 
@@ -213,13 +228,13 @@ function trunkGeo(near) { // height 1 = 3.2 m: root flare, slight bend, branches
 function lampGeo(near) { // origin at the foot, arm along +z
   const b = new Batch(), n = near ? 12 : 5; b.add(new THREE.CylinderGeometry(0.055, 0.09, 6.5, n), mat(0, 3.25, 0), '#4a5560'); b.add(new THREE.CylinderGeometry(0.13, 0.2, 0.5, n), mat(0, 0.25, 0), '#3b444c');
   b.add(tube([[0, 6.45, 0], [0, 6.85, 0.12], [0, 7.0, 0.55], [0, 6.94, 1.2]], 0.05, near ? 16 : 4, near ? 8 : 4), null, '#4a5560'); if (near) b.add(new THREE.TorusGeometry(0.075, 0.03, 6, 14).rotateX(Math.PI / 2), mat(0, 6.4, 0), '#3b444c');
-  b.add(new THREE.SphereGeometry(0.5, near ? 18 : 7, near ? 8 : 3, 0, TAU, 0, Math.PI / 2), mat(0, 6.88, 1.3, 0, 0, 0, 0.46, 0.3, 0.85), '#3b444c'); b.add(new THREE.SphereGeometry(0.5, near ? 18 : 7, near ? 10 : 4), mat(0, 6.88, 1.3, 0, 0, 0, 0.4, 0.2, 0.76), '#fff4d0'); return b.build();
+  b.add(new THREE.SphereGeometry(0.5, near ? 18 : 7, near ? 8 : 3, 0, TAU, 0, Math.PI / 2), mat(0, 6.88, 1.3, 0, 0, 0, 0.46, 0.3, 0.85), '#3b444c'); b.add(new THREE.SphereGeometry(0.5, near ? 18 : 7, near ? 10 : 4), mat(0, 6.88, 1.3, 0, 0, 0, 0.4, 0.2, 0.76), hot('#ffe2a8')); return b.build();
 }
 const BULBS = ['#ffd27a', '#ff9d5c', '#fff0b8', '#ffb347'];
 
 export class City {
   constructor(scene, quality) {
-    this.scene = scene; this.col = new Colliders(); this.chunks = new Map(); this.buildings = []; this.trees = []; this.lampSpots = [];
+    this.scene = scene; this.col = new Colliders(); this.chunks = new Map(); this.buildings = []; this.trees = []; this.lampSpots = []; this.shops = [];
     this.group = new THREE.Group(); scene.add(this.group); this.R = rng(2024); this.anims = [];
   }
   chunk(x, z) {
@@ -266,8 +281,10 @@ export class City {
       add(c.b, this.mat.bldg, 'b'); add(c.p, this.mat.props, 'p'); add(c.s, this.mat.sign, 's');
     }
     this.f.contact = staticContacts(this.group, this.col, (x, z) => Math.max(this.groundAt(x, z), 0.05));
+    this.f.pool = lightPools(this.group, this.lampSpots, this.shops, (x, z) => Math.max(this.groundAt(x, z), 0.05));
     this.chunks.clear(); for (const k in this.f) this.f[k].build(); const shade = leafShade(); for (const L of this.f.crown.levels) for (const p of L.meshes) p.im.customDepthMaterial = shade;
   }
+  setLamps() { const k = SKY.lamps.value; this.mat.sign.emissiveIntensity = 0.25 + 0.6 * k; this.mat.bulb.color.setScalar(0.6 + 1.9 * k); } // sign boards and string lights
   setShadows(level) { for (const m of this.staticMeshes) m.castShadow = level > 1 && m.name !== 's'; for (const k in this.f) this.f[k].setShadows(level > 0); } // 1 = trees, lamps and stalls only, 2 = houses too
 
   buildGround() {
@@ -385,9 +402,9 @@ export class City {
     const FH = 3.2, GH = shop ? 3.8 : 0; const H = GH + floors * FH;
     const tint = new THREE.Color(office ? R.pick(['#e8f0f4', '#f4ede2', '#dfe8e8']) : R.pick(PASTEL));
     const M = mat(cx, 0, cz, 0, a, 0); const rad = office ? 1.4 : 0.6;
-    const k = this.buildings.length, shift = g => { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) + (k * 7 % 4), uv.getY(i) + (k * 5 % 4)); return g; }; // whole bays, so windows stay put but the wear differs per building
-    if (shop) c.b.add(shift(wallGeo(w, d, rad, 0, GH, GH)), M, tint, { aoff: AO.shop });
-    c.b.add(shift(wallGeo(w, d, rad, GH, H, FH, office ? 3 : 3.5)), M, tint, { aoff: office ? AO.office : AO.res });
+    const k = this.buildings.length, no = o => [o[0] + 1 + k % 60, o[1]], shift = g => { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) + (k * 7 % 4), uv.getY(i) + (k * 5 % 4)); return g; }; // whole bays, so windows stay put but the wear differs per building
+    if (shop) c.b.add(shift(wallGeo(w, d, rad, 0, GH, GH)), M, tint, { aoff: no(AO.shop) });
+    c.b.add(shift(wallGeo(w, d, rad, GH, H, FH, office ? 3 : 3.5)), M, tint, { aoff: no(office ? AO.office : AO.res) });
     if (GH) c.b.add(wallGeo(w, d, rad, GH - 0.001, GH + 0.001, 1), M, tint, { aoff: AO.plain }); // seam filler
     const dark = tint.clone().multiplyScalar(0.82);
     const P = (geo, lm, col) => c.p.add(geo, M.clone().multiply(lm), col);
@@ -421,6 +438,7 @@ export class City {
       P(G.rbox, mat(0, GH - 0.15, d / 2 + 0.7, -0.18, 0, 0, w - 0.4, 0.14, 1.6), R.pick(['#2f8f5b', '#d4492c', '#2b6fb3', '#e0a21b', '#8a3fa0']));
       const [nm, col] = R.pick(this.shopSigns || (this.shopSigns = SHOPS.map(([n, c]) => [n, this.signs.sign(n, null, 'shop', [c, '#fff', '#fff'])]).map(([n, uv]) => [n, uv])));
       const sw = Math.min(w - 1.2, 7.5); this.signQuad(c.s, M, 0, GH + 0.65, d / 2 + 0.06, sw, sw / 4, col);
+      if (k % 5 < 3) P(neonFrame(sw + 0.16, sw / 4 + 0.16), mat(0, GH + 0.65, d / 2 + 0.12), hot(NEON[k % NEON.length])); this.shops.push({ x: cx, z: cz, a, w, d });
     }
     this.col.addBox(cx, cz, w / 2, d / 2, -a, H, 'bld');
     this.buildings.push({ x: cx, z: cz, w, d, a, h: H });
@@ -657,7 +675,7 @@ export class City {
   buildStringLights() {
     // unit wire: z 0..1, sag 1; x is the wire radius. Vertical thickness comes from a second, crossed strip, so sag scaling cannot flatten it.
     const strip = n => { const b = new Batch(); for (const up of [0, 1]) b.add(gridGeo(n, 1, (u, v) => { const q = u * 2 - 1, w = v * 2 - 1; return new THREE.Vector3(up ? 0 : w, q * q - 1 + (up ? w * 0.014 : 0), u); }, new THREE.Vector3(up ? -1 : 0, up ? 0 : -9, 0.5))); const g = b.build(); g.deleteAttribute('color'); return g; };
-    const wm = new THREE.MeshBasicMaterial({ color: 0x2a2622, side: THREE.DoubleSide }), bm = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const wm = new THREE.MeshBasicMaterial({ color: 0x2a2622, side: THREE.DoubleSide }), bm = this.mat.bulb = new THREE.MeshBasicMaterial({ color: 0xffffff });
     const bulb = near => { const b = new Batch(); b.add(new THREE.SphereGeometry(1, near ? 12 : 5, near ? 9 : 3), mat(0, -1.1, 0, 0, 0, 0, 1, 1.2, 1)); const g = b.build(); g.deleteAttribute('color'); return g; };
     const cap = new THREE.CylinderGeometry(0.42, 0.55, 0.7, 8).translate(0, 0.25, 0);
     this.f.wire = new Field(this.group, 'wire', [{ to: 60, meshes: [{ geo: strip(20), material: wm }] }, { to: 110, meshes: [{ geo: strip(8), material: wm }] }], { radius: 1, receive: false });

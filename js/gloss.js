@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { SKY, SKY_UV } from './sky.js';
 
 export const GLOSS_GLSL = `
-uniform sampler2D skyMap; uniform vec3 sun, glow, town;
+uniform sampler2D skyMap; uniform vec3 sun, glow, town; uniform float lamps;
 ${SKY_UV}
 // reflected light (rgb) and how much of it the surface returns (a); lit = share of sunlight that is not in shadow; skyline = how high the houses across the street hide the sky
 vec4 gloss(vec3 n, vec3 toEye, float rough, float f0, float lit, float skyline) {
@@ -30,11 +30,12 @@ export const GLOSS_APPLY = `
     vec3 toEye = normalize(vViewPosition);
     #ifdef PBR
       // base layer plus, on paint and lenses, a hard clear coat on top
-      float metal = vSurf.y, coat = vSurf.z; vec4 g = gloss(normal, toEye, mix(shineRough, 0.07, coat), mix(0.04, 0.045, coat), lit, shineLine);
+      float metal = vSurf.y, coat = min(vSurf.z, 1.0); vec4 g = gloss(normal, toEye, mix(shineRough, 0.07, coat), mix(0.04, 0.045, coat), lit, shineLine);
       vec3 back = (vec4(reflect(-toEye, normal), 0.0) * viewMatrix).xyz;
       vec3 mirror = g.rgb * mix(diffuseColor.rgb, vec3(1.0), pow(1.0 - clamp(dot(normal, toEye), 0.0, 1.0), 5.0) * (1.0 - shineRough)); // metal: tinted by its own colour, no diffuse light
       outgoingLight *= 1.0 - 0.12 * coat; outgoingLight += coat * diffuseColor.rgb * glow * lit * 1.3 * pow(max(dot(back, sun), 0.0), 9.0); // soft glow of the paint under the coat
       outgoingLight = mix(mix(outgoingLight, g.rgb * vSurf.w, g.a), mirror * vSurf.w, metal);
+      if (vSurf.z > 1.5) outgoingLight += diffuseColor.rgb * lamps * (vSurf.z < 2.5 ? shining.x : shining.y); // 2 = headlamp, 3 = tail lamp
     #else
     vec4 g = gloss(normal, toEye, shineRough, shineF0, lit, shineLine); outgoingLight = mix(outgoingLight, g.rgb, g.a); diffuseColor.a = mix(diffuseColor.a, 1.0, g.a);
     #endif
@@ -47,12 +48,14 @@ export function glossMaterial(params, { rough = 0.05, f0 = 0.05 } = {}) {
   m.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>\nfloat shineRough = ${rough.toFixed(3)}, shineF0 = ${f0.toFixed(3)}, shineLine = 0.1;`); addGloss(sh); };
   m.customProgramCacheKey = () => 'gloss' + rough + f0; return m;
 }
-// Metal / roughness / clear-coat material; every vertex carries its own values in the attribute "surf"
-export function pbrMaterial(params) {
+// Metal / roughness / clear-coat material; every vertex carries its own values in the attribute "surf".
+// shining = [headlamps, tail lamps], how bright they are
+export function pbrMaterial(params, shining = [0, 0]) {
   const m = new THREE.MeshLambertMaterial(params); m.defines = { PBR: 1 };
   m.onBeforeCompile = sh => {
+    sh.uniforms.shining = { value: new THREE.Vector2(...shining) };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 surf; varying vec4 vSurf;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvSurf = surf;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vSurf;').replace('#include <map_fragment>', '#include <map_fragment>\nfloat shineRough = vSurf.x, shineLine = 0.3;'); addGloss(sh);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vSurf; uniform vec2 shining;').replace('#include <map_fragment>', '#include <map_fragment>\nfloat shineRough = vSurf.x, shineLine = 0.3;'); addGloss(sh);
   };
   m.customProgramCacheKey = () => 'pbr'; return m;
 }

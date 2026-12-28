@@ -272,3 +272,32 @@ Triangles and draw calls of the main picture are the same. The new shadow caster
 **Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions. Collision map identical. Loading with the real game loop: 0 errors. Sky buttons still work. Pictures checked on High in both skies, on Medium and Low in the evening.
 
 **Not tested:** real iPhone or PC FPS, how the shadow edges look in motion on a real screen, touch on a real phone, full 3-minute rounds.
+
+## Step 11: emissive maps + bloom (built, waiting for approval)
+
+**Changed**
+- Windows light up: every window has its own lamp, colour and curtain, and more than half stay dark. Open shops glow under their shutters. In the evening the same lights are on, but weaker.
+- About 60% of the shops got a neon frame around their sign. Sign boards, street lamps and string lights shine.
+- Vehicles with a driver have headlights and tail lights on. Tail lights get brighter while braking. Parked vehicles stay dark. Police beacons glow.
+- Street lamps and shops throw a warm pool of light on the ground.
+- Bloom (`js/post.js`): the scene is drawn into a high dynamic range picture, and everything brighter than white gets a soft glow. Used on Medium and High. Low keeps the lights without the glow.
+
+**Not changed**
+- Headlights do not light the road yet. The visible beam is step 12.
+- Lamp light falls on the ground only, not on people and vehicles standing under the lamp.
+- Reflections in puddles still show the sky, not the lamps. That is step 13.
+
+**Benchmark** (average of the same 4 places; 1280x720, software rendering on a cloud CPU with no graphics card)
+
+| Quality | Sky | FPS before / after | Frame ms before / after | Triangles before / after |
+|---|---|---|---|---|
+| Medium (phone) | evening | 3.7 / 3.2 | 271 / 311 (+15%) | 252k / 258k |
+| Medium (phone) | night | 3.6 / 3.3 | 275 / 306 (+11%) | 253k / 258k |
+| High (PC) | evening | 3.1 / 2.8 | 321 / 362 (+13%) | 300k / 305k |
+| High (PC) | night | 3.1 / 2.8 | 322 / 358 (+11%) | 300k / 306k |
+
+"Before" is step 10, measured in the same session. This is the most expensive step so far. Window brightness was turned down after this measurement; the amount of work per frame is the same. These numbers do not predict FPS on a phone or PC. If a phone is too slow, automatic quality goes to Low, which skips the glow.
+
+**Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions. Collision map identical. Loading with the real game loop: 0 errors. Switching the sky several times: number of textures stays the same, 0 errors. Pictures checked in both skies on High, and at night on Medium and Low.
+
+**Not tested:** real iPhone or PC FPS and memory, high dynamic range drawing on a real iPhone (if the phone does not support it, the game draws without glow), touch on a real phone, full 3-minute rounds.

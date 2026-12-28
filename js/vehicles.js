@@ -12,7 +12,7 @@ const DARK = '#24272c', CHROME = '#d9dde2', LAMP = '#fff7d6', RED = '#d8262f', A
 const LACQUER = [0.4, 0, 1], LENS = [0.12, 0, 1], POLISHED = [0.07, 1, 0], ALLOY = [0.24, 1, 0], CAST = [0.45, 1, 0], PLASTIC = [0.55, 0, 0], RUBBER = [0.96, 0, 0];
 const MADE_OF = {
   '#ff00ff': LACQUER, '#f6f6f4': LACQUER, '#1d4fbf': LACQUER, '#e23b3b': LACQUER, '#f2c318': LACQUER, '#2e7d32': LACQUER,
-  [LAMP]: LENS, [RED]: LENS, [AMBER]: LENS, '#9fb6c2': LENS, [CHROME]: POLISHED, '#cfd4d9': POLISHED, '#d4a537': [0.2, 1, 0],
+  [LAMP]: [0.12, 0, 2], [RED]: [0.12, 0, 3], [AMBER]: LENS, '#9fb6c2': LENS, [CHROME]: POLISHED, '#cfd4d9': POLISHED, '#d4a537': [0.2, 1, 0],
   '#c9ced4': ALLOY, '#dfe3e7': ALLOY, '#aeb5bc': ALLOY, '#8d949b': CAST, '#7a8087': CAST, '#5c6168': CAST, [DARK]: PLASTIC, [GAP]: RUBBER, '#202226': RUBBER, '#3a3e44': RUBBER,
 };
 // less light under the sills and on faces that look down; inside a rim it is darker the deeper you look
@@ -203,7 +203,7 @@ function glassGeo(type, near) {
   return once('glass' + type + near, () => { const s = segs(near); if (type === 'auto') return AUTO.dome.patch(-0.128, 0.128, 0.2, AUTO_V + 0.01, s(20, 8), s(8, 4)); return (type === 'police' ? JEEP : CAR).dome.patch(0, 1, 0, ROOF_V + 0.02, s(48, 22), s(10, 4)); });
 }
 
-let bodyMat, glassMat, lightMats, policeText;
+let bodyMat, litMat, brakeMat, glassMat, lightMats, policeText;
 // toy driver (and a second officer in the police jeep)
 function dummyGeo(type) {
   return once('dummy' + type, () => { const b = new Batch(), jp = type === 'police', jy = jp ? 0.43 : 0; for (const x of jp ? [-0.4, 0.4] : [-0.38]) { b.add(new THREE.SphereGeometry(0.15, 14, 9), mat(x, 1.32 + jy, -0.2), '#a8704a'); b.add(new THREE.SphereGeometry(0.158, 18, 8, 0, TAU, 0, Math.PI * 0.45), mat(x, 1.335 + jy, -0.21, -0.15, 0, 0), jp ? '#6b5a3a' : '#1d1a18'); b.add(new THREE.CapsuleGeometry(0.17, 0.16, 3, 12), mat(x, 1.0 + jy, -0.22), jp ? '#8a7448' : '#3a7bd5'); } return setSurfaces(b.build(), {}); });
@@ -211,9 +211,9 @@ function dummyGeo(type) {
 const _wp = new THREE.Vector3(), _wq = new THREE.Quaternion(), _we = new THREE.Euler(), _wsc = new THREE.Vector3();
 function materials() {
   if (bodyMat) return;
-  bodyMat = pbrMaterial({ vertexColors: true });
+  bodyMat = pbrMaterial({ vertexColors: true }); litMat = pbrMaterial({ vertexColors: true }, [3.2, 2.2]); brakeMat = pbrMaterial({ vertexColors: true }, [3.2, 7]);
   glassMat = glossMaterial({ color: 0x24394d, transparent: true, opacity: 0.5, depthWrite: false }, { rough: 0.04, f0: 0.1 });
-  lightMats = [new THREE.MeshBasicMaterial({ color: 0xff2a2a }), new THREE.MeshBasicMaterial({ color: 0x2a5cff })];
+  lightMats = [new THREE.MeshBasicMaterial({ color: 0xff2a2a }), new THREE.MeshBasicMaterial({ color: 0x2a5cff })]; for (const m of lightMats) m.color.multiplyScalar(3); // beacons are brighter than white, so they bloom
   policeText = new THREE.MeshBasicMaterial({ map: textPlate('POLICE', 256, 64, '#ffffff', '#1d4fbf'), transparent: false });
 }
 const TYPES = {
@@ -251,6 +251,7 @@ export class Vehicle {
     if (thr > 0) { if (vf < -0.5) vf += T.brake * thr * dt; else if (vf < maxV) vf += T.accel * (1 + 0.9 * nit) * thr * dt * (1 - Math.max(0, vf) / (maxV * 1.15)); }
     else if (thr < 0) { if (vf > 0.5) vf += T.brake * thr * dt; else if (vf > -T.rev) vf += T.accel * 0.7 * thr * dt; }
     else vf *= Math.exp(-0.45 * dt);
+    this.braking = hb || (thr < 0 && vf > 0.5);
     const wheelieReq = this.type === 'bike' && hb && thr > 0 && vf > 5;
     this.wheelie = damp(this.wheelie || 0, wheelieReq ? 1 : 0, wheelieReq ? 3 : 6, dt);
     if (hb && !(this.type === 'bike')) vf *= Math.exp(-1.6 * dt);
@@ -291,6 +292,7 @@ export class Vehicle {
     this.group.position.copy(this.pos); this.group.rotation.set(0, this.heading, 0);
     const wa = (this.wheelie || 0) * 0.55; this.body.rotation.set(this.pitch - wa, 0, this.roll, 'YXZ');
     if (this.type === 'bike') { this.body.position.y = Math.sin(wa) * 0.8; this.body.position.z = -(1 - Math.cos(wa)) * 0.8; } else this.body.position.y = Math.sin(t * 30 + this.pos.x) * 0.006 * Math.min(1, Math.abs(this.speed) / 5);
+    this.bodyMesh.material = !this.driver ? bodyMat : this.braking ? brakeMat : litMat;
     if (this.lights) { const on = Math.floor(t * 6) % 2 === 0 && this.siren; this.lights[0].visible = on || !this.siren; this.lights[1].visible = !on || !this.siren; }
     if (wheels) {
       this.group.updateMatrixWorld(true); const T = this.T; const m = this._wm || (this._wm = new THREE.Matrix4()); const tmp = this._wt || (this._wt = new THREE.Matrix4());
