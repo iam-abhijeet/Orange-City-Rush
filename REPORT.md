@@ -110,7 +110,7 @@ The heaviest case is a view filled with road: 220 to 283 ms on Medium, 300 to 34
 
 **Not tested:** real iPhone or PC FPS, touch on a real phone, full 3-minute rounds.
 
-## Step 5: normal maps (built, waiting for approval)
+## Step 5: normal maps (approved)
 
 **Changed**
 - Each main surface is now also painted as a height picture, and a normal map is made from it at load (`normalFrom` in `js/surfaces.js`).
