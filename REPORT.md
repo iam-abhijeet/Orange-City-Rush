@@ -136,7 +136,7 @@ The heaviest case is a view filled with road: 220 to 283 ms on Medium, 300 to 34
 
 **Not tested:** real iPhone or PC FPS and memory, touch on a real phone, full 3-minute rounds.
 
-## Step 6: roughness maps (built, waiting for approval)
+## Step 6: roughness maps (approved)
 
 **Changed**
 - Roads and junctions have a painted roughness map, stored in the spare channel of the normal map, so it needs no extra texture lookup close up. Water is smooth, polished wheel tracks are half smooth, dust and gravel are rough.
