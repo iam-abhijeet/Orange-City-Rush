@@ -424,7 +424,7 @@ On foot, without blur, step 14 against step 15 in 4 places at night: Medium 362 
 
 **Not tested:** real iPhone or PC FPS, how the blur feels in motion on a real screen, touch on a real phone, full 3-minute rounds.
 
-## Step 16: colour grade (built, waiting for approval)
+## Step 16: colour grade (approved)
 
 **Changed**
 - A last pass turns the game colours into film colours (`js/grade.js`), with its own setting for the evening and the night.
