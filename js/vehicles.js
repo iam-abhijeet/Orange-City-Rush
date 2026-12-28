@@ -251,7 +251,7 @@ export class Vehicle {
     if (thr > 0) { if (vf < -0.5) vf += T.brake * thr * dt; else if (vf < maxV) vf += T.accel * (1 + 0.9 * nit) * thr * dt * (1 - Math.max(0, vf) / (maxV * 1.15)); }
     else if (thr < 0) { if (vf > 0.5) vf += T.brake * thr * dt; else if (vf > -T.rev) vf += T.accel * 0.7 * thr * dt; }
     else vf *= Math.exp(-0.45 * dt);
-    this.braking = hb || (thr < 0 && vf > 0.5);
+    this.throttle = thr; this.locked = hb && this.type !== 'bike'; this.braking = hb || (thr < 0 && vf > 0.5);
     const wheelieReq = this.type === 'bike' && hb && thr > 0 && vf > 5;
     this.wheelie = damp(this.wheelie || 0, wheelieReq ? 1 : 0, wheelieReq ? 3 : 6, dt);
     if (hb && !(this.type === 'bike')) vf *= Math.exp(-1.6 * dt);

@@ -116,3 +116,16 @@ export function textPlate(text, w = 256, h = 64, bg = '#ffffff', fg = '#1d4f9c')
   const c = canvas(w, h), g = c.getContext('2d'); g.fillStyle = bg; g.fillRect(0, 0, w, h); g.fillStyle = fg; g.font = `800 ${h * .62}px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, w / 2, h * .56);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
 }
+
+// one soft cloud for smoke (red), a clump of water droplets (green) and light and dark lumps (blue)
+export function canvasPuff() {
+  const S = 128, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d'), out = g.createImageData(S, S); let a = 77; const r = () => (a = (a * 16807) % 2147483647) / 2147483647;
+  const layer = (n, spread, lo, hi, power) => {
+    g.globalCompositeOperation = 'source-over'; g.fillStyle = '#000'; g.fillRect(0, 0, S, S); g.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < n; i++) { const t = r() * Math.PI * 2, d = Math.sqrt(r()) * spread, q = lo + r() * (hi - lo), m = Math.min(q, S / 2 - 1 - d), x = S / 2 + Math.cos(t) * d, y = S / 2 + Math.sin(t) * d; if (m < 1) continue; const s = g.createRadialGradient(x, y, 0, x, y, m); s.addColorStop(0, `rgba(255,255,255,${power})`); s.addColorStop(0.5, `rgba(255,255,255,${power * 0.45})`); s.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = s; g.fillRect(0, 0, S, S); }
+    return g.getImageData(0, 0, S, S).data;
+  };
+  const cloud = layer(26, 34, 14, 34, 0.24), water = layer(110, 52, 3, 9, 0.6), lumps = layer(40, 60, 8, 22, 0.35);
+  for (let i = 0; i < out.data.length; i += 4) { out.data[i] = cloud[i]; out.data[i + 1] = Math.min(255, water[i] * 0.7 + cloud[i] * 0.3); out.data[i + 2] = lumps[i]; out.data[i + 3] = 255; }
+  const t = new THREE.DataTexture(new Uint8Array(out.data.buffer), S, S); t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t;
+}

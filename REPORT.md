@@ -361,3 +361,35 @@ Runs differ by several percent; an earlier pair of runs gave +14% and +10%. A re
 **Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions. Collision map identical. Loading with the real game loop and switching the sky: 0 errors. Automatic quality with a pretended 24 FPS: beams off, reflections off, then Low; with a pretended 58 FPS: nothing changes.
 
 **Not tested:** real iPhone or PC FPS, how the reflections move on a real screen, touch on a real phone, full 3-minute rounds.
+
+## Step 14: particle system (built, waiting for approval)
+
+**Changed**
+- Rain in both skies, lighter at night (`js/particles.js`). Showers grow and fade over about two minutes. Drops slant when you drive and glow under street lamps.
+- Splashes where drops land: small rings and jumping drops on road, footpath, roofs and lake.
+- Dry under the metro line, station and roofs: the city is drawn once from above into a height map and drops stop at it.
+- Tyre smoke when drifting, braking hard, sliding or pulling away. Other cars and police make it too.
+- Water spray behind wheels on the road above about 20 km/h, more when it rains harder.
+- Smoke from damaged vehicles is now soft smoke instead of solid balls.
+- Up to 2,200 drops, 520 splashes and 340 puffs on High; 1,100, 260 and 200 on Medium; 350, 0 and 90 on Low. Three draw calls in all.
+
+**Not changed**
+- Trees and vehicles do not stop the rain. Drops do not run down windows.
+- No skid marks and no rain sound.
+- Particles are not in the reflections, and headlight beams do not light the smoke.
+- The rain cannot be switched off in the menu.
+
+**Benchmark** (1280x720, software rendering on a cloud CPU with no graphics card)
+
+Particles switched off and on in turn while standing in smoke, median frame ms, 2 places:
+
+| Quality | Night off / on | Evening off / on | Average |
+|---|---|---|---|
+| Medium (phone) | 422 / 388 | 393 / 449 | 407 / 418 (+3%), 2.5 / 2.4 FPS |
+| High (PC) | 415 / 469 | 546 / 513 | 481 / 491 (+2%), 2.1 / 2.0 FPS |
+
+The cloud machine was noisy today: single places moved by up to 22% in both directions. A second comparison, step 13 against step 14 in 4 places at night, gave +15% on Medium and 0% on High. So the cost is probably small, but this is less certain than in earlier steps. These numbers do not predict FPS on a phone or PC.
+
+**Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions. Collision map identical. Loading with the real game loop and switching the sky: 0 errors. Automatic quality still drops beams, then reflections, then the whole quality.
+
+**Not tested:** real iPhone or PC FPS, how rain and smoke move on a real screen, touch on a real phone, full 3-minute rounds.

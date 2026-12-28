@@ -15,6 +15,7 @@ import { MovingContacts } from './contact.js';
 import { Post } from './post.js';
 import { Beams } from './beams.js';
 import { Mirror, FLAT } from './mirror.js';
+import { Particles } from './particles.js';
 import { onScreen } from './instancing.js';
 import { LANDMARKS, ORANGE_STALLS, LAKE, AREAS, CHAI, TRAFFIC_COPS, areaAt } from './map.js';
 import { PAINTS } from './vehicles.js';
@@ -51,7 +52,7 @@ class Game {
   // ---------------- scene ----------------
   setMood(key) { // sky, sunlight or moonlight, soft light and haze all change together
     const M = MOODS[key] || MOODS.evening; this.mood = MOODS[key] ? key : 'evening'; const soft = this.skyDome.use(this.mood);
-    this.horizon.copy(M.fog); this.scene.fog.color.copy(M.fog); this.sun.color.copy(M.light); this.sun.intensity = M.power;
+    this.horizon.copy(M.fog); this.scene.fog.color.copy(M.fog); this.particles.setMood(this.mood); this.sun.color.copy(M.light); this.sun.intensity = M.power;
     this.hemi.color.setRGB(1, 1, 1).lerp(soft, M.softMix); if (M.night) this.hemi.color.multiply(M.fallback).multiplyScalar(1.4); this.hemi.groundColor.copy(M.ground); this.hemi.intensity = M.soft;
     if (this.city && this.city.mat.sign) this.city.setLamps(); setSoftness(this.sun, this.sun.shadow.camera.right, this.mood); if (this.player) this.placeSun(this.player.x, this.player.z);
     for (const b of document.querySelectorAll('.skyOpt button')) b.classList.toggle('on', b.dataset.sky === this.mood);
@@ -64,7 +65,7 @@ class Game {
     this.sun = new THREE.DirectionalLight(0xffc58a, 2.7); this.sun.castShadow = true; s.add(this.sun); s.add(this.sun.target);
     const sc = this.sun.shadow.camera; sc.left = -45; sc.right = 45; sc.top = 45; sc.bottom = -45; sc.near = 1; sc.far = 260; this.sun.shadow.bias = -0.0003; this.sun.shadow.normalBias = 0.04;
     this.sunDir = SKY.sun.value;
-    this.skyDome = new SkyDome(this.renderer, s, MOBILE ? 1024 : 2048); this.sky = this.skyDome.mesh; this.setMood(this.mood);
+    this.skyDome = new SkyDome(this.renderer, s, MOBILE ? 1024 : 2048); this.sky = this.skyDome.mesh; this.particles = new Particles(s); this.setMood(this.mood);
     this.wheels = new Wheels(s, 150); this.effects = new Effects(s); this.contacts = new MovingContacts(s); this.beams = new Beams(s);
     // blob shadow for low quality
     const blobTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(0,0,0,.45)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
@@ -75,7 +76,7 @@ class Game {
     const bar = $('loadBar'), msg = $('loadMsg');
     try { await Promise.race([document.fonts.load(`800 40px "Baloo 2"`), new Promise(r => setTimeout(r, 1800))]); } catch (e) { }
     this.city = new City(this.scene); await this.city.build((m, p) => { msg.textContent = m; bar.style.width = (p * 100) + '%'; });
-    this.city.setLamps(); this.col = this.city.col; this.hud = new HUD(this.city);
+    this.city.setLamps(); this.particles.build(this.renderer, this.city); this.col = this.city.col; this.hud = new HUD(this.city);
     const fix = [];
     for (const [x, z] of TRAFFIC_COPS) fix.push(['traffic', x, z, Math.atan2(-x, -z)]);
     for (const [x, z, a] of CHAI) fix.push(['chai', x - Math.sin(a) * 1.3, z - Math.cos(a) * 1.3, a]);
@@ -133,7 +134,7 @@ class Game {
   cleanupRun() {
     if (!this.city) return;
     const p = this.player; if (p && p.vehicle) this.exitVehicle(true);
-    this.traffic.clearPolice(); this.effects.clear();
+    this.traffic.clearPolice(); this.effects.clear(); this.particles.clear();
   }
   startRun() {
     $('select').classList.add('hide'); $('results').classList.add('hide');
@@ -182,7 +183,7 @@ class Game {
       this.peds.setCount(Q.npc); this.traffic.setCount(Q.traffic); this.policeMax = Q.police;
       this.blob.visible = Q.shadow === 0; this.wheels.setShadows(Q.shadow > 0);
     }
-    this.renderer.shadowMap.needsUpdate = true;
+    this.particles.setLevel(this.q); this.renderer.shadowMap.needsUpdate = true;
   }
   autoQuality(dt) {
     if (!this.qAuto || this.state !== 'play' || this.time < 4) return;
@@ -216,6 +217,7 @@ class Game {
     if (this.city) this.city.update(this.time, this.camera, this.sunDir, QUALITY[this.q].lod);
     this.sky.position.copy(this.camera.position);
     if (this.city && this.peds) this.updateContacts();
+    const live = this.state === 'play' || this.state === 'results'; this.particles.update(this.time, this.state === 'paused' ? 0 : dt, this.camera, live ? this.allVehicles() : null, innerHeight * this.renderer.getPixelRatio());
     const t2 = performance.now(); this.draw(); this.renMs = damp(this.renMs || 0, performance.now() - t2, 5, dt);
     const ms = performance.now() - t0; this.frameMs.push(raw * 1000); if (this.frameMs.length > 240) this.frameMs.shift(); this.cpuMs = damp(this.cpuMs || ms, ms, 5, dt);
     if (this.showFps && this.state === 'play') { this.fpsT = (this.fpsT || 0) + dt; if (this.fpsT > 0.5) { this.fpsT = 0; const a = this.frameMs.slice(-60); const f = 1000 / (a.reduce((x, y) => x + y, 0) / a.length); $('fps').textContent = `${f.toFixed(0)} fps · ${this.post.drawn.calls} draws · ${QUALITY[this.q].name}`; } }
@@ -423,7 +425,7 @@ class Game {
     const ctl = { throttle, steer: inp.mx, handbrake: inp.hand, nitro: nitroOn };
     const impact = v.update(dt, ctl, this.col);
     if (impact > 6) { this.sfx.thud(impact / 15); this.effects.puff(new THREE.Vector3(v.pos.x + v.fx * 2, 0.6, v.pos.z + v.fz * 2), 0xdddddd, 5, 0.3, 2, 1); this.cam.shake = Math.min(0.4, impact / 40); v.health -= impact * 1.6; if (impact > 12) this.damage(impact * 0.3, true); }
-    if (v.health < 45 && Math.random() < dt * (v.health < 20 ? 14 : 6)) this.effects.puff(new THREE.Vector3(v.pos.x + v.fx * (v.T.len / 2 - 0.4), 1.1, v.pos.z + v.fz * (v.T.len / 2 - 0.4)), v.health < 20 ? 0x555555 : 0xbbbbbb, 1, 0.35, 0.5, 2);
+    if (v.health < 45 && Math.random() < dt * (v.health < 20 ? 14 : 6)) this.particles.puff(v.pos.x + v.fx * (v.T.len / 2 - 0.4), 1, v.pos.z + v.fz * (v.T.len / 2 - 0.4), v.vx * 0.5, 1.6, v.vz * 0.5, 1.6, 0.25, 1.1, 0, 0.6, v.health < 20 ? 0.35 : 0.95); // engine smoke
     if (v.health <= 0 && !v.disabled) { v.disabled = true; this.hud.feed('Gaadi kharab! Find another ride or the garage', this.time); }
     // wheelie style points
     if (v.type === 'bike' && v.wheelie > 0.6) { run.wheelieT += dt; if (run.wheelieT > 1 && !run.wheelieCounted) { run.wheelieCounted = true; run.wheelies++; this.addScore(60, 'Wheelie!'); } if (run.wheelieT > 1) run.score += Math.round(dt * 20); }
@@ -468,7 +470,7 @@ class Game {
       const d = p ? Math.hypot(v.pos.x - p.x, v.pos.z - p.z) : 999;
       if (v.retire || v.disabled || v.driver !== 'police') {
         v.update(dt, { throttle: v.retire && !v.disabled ? 0.6 : 0, steer: 0.2, handbrake: false }, this.col);
-        if (v.disabled && Math.random() < dt * 8) this.effects.puff(new THREE.Vector3(v.pos.x + v.fx * 1.6, 1.1, v.pos.z + v.fz * 1.6), 0x777777, 1, 0.45, 0.6, 2);
+        if (v.disabled && Math.random() < dt * 8) this.particles.puff(v.pos.x + v.fx * 1.6, 1, v.pos.z + v.fz * 1.6, 0, 1.6, 0, 1.8, 0.3, 1.3, 0, 0.6, 0.4);
         if (d > 90 || (v.retire && d > 50)) { v.inactive = true; v.group.visible = false; v.retire = false; }
         continue;
       }
