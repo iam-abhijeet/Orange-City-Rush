@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { mat, Batch, clamp, damp, wrapAngle, TAU } from './util.js';
 import { Hull, Dome, keys, pebble, tube, guard, pin, plate, gridGeo } from './shapes.js';
 import { textPlate } from './textures.js';
+import { glossMaterial } from './gloss.js';
 
 export const PAINTS = ['#f4f4f2', '#c7ccd1', '#c0392b', '#2c5fa8', '#3d4247', '#e67e22', '#1f8a70', '#f1c40f', '#7d3c98', '#8b5a2b'];
 const LOD_FAR = 34, LOD_BACK = 30; // metres; the gap stops models flickering between the two versions
@@ -27,11 +28,12 @@ function wheelGeo(near) {
     b.add(sp, r, '#dfe3e7'); if (near) b.add(new THREE.SphereGeometry(0.022, 6, 4), mat(0.232, Math.cos((i + 0.5) * TAU / 5) * 0.115, Math.sin((i + 0.5) * TAU / 5) * 0.115), '#6b7178');
   }
   b.add(new THREE.SphereGeometry(1, near ? 16 : 8, near ? 8 : 4), mat(0.2, 0, 0, 0, 0, 0, 0.055, 0.16, 0.16), '#aeb5bc'); // hub cap
-  return b.build();
+  const g = b.build(), c = g.attributes.color, q = new Float32Array(c.count); for (let i = 0; i < c.count; i++) q[i] = c.getX(i) < 0.1 ? 0.96 : 0.24; // rubber is matt, alloy shines
+  g.setAttribute('rough', new THREE.BufferAttribute(q, 1)); return g;
 }
 export class Wheels {
   constructor(scene, max = 140) {
-    const m = new THREE.MeshLambertMaterial({ vertexColors: true }); this.max = max;
+    const m = glossMaterial({ vertexColors: true }, { perVertex: true, f0: 0.5 }); this.max = max;
     this.sets = [true, false].map(near => { const w = new THREE.InstancedMesh(wheelGeo(near), m, max); w.instanceMatrix.setUsage(THREE.DynamicDrawUsage); w.count = 0; w.frustumCulled = false; w.castShadow = true; scene.add(w); return w; });
   }
   setShadows(on) { for (const w of this.sets) w.castShadow = on; }
@@ -200,7 +202,7 @@ const _wp = new THREE.Vector3(), _wq = new THREE.Quaternion(), _we = new THREE.E
 function materials() {
   if (bodyMat) return;
   bodyMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  glassMat = new THREE.MeshLambertMaterial({ color: 0x24394d, transparent: true, opacity: 0.5, depthWrite: false });
+  glassMat = glossMaterial({ color: 0x24394d, transparent: true, opacity: 0.5, depthWrite: false }, { rough: 0.04, f0: 0.1 });
   lightMats = [new THREE.MeshBasicMaterial({ color: 0xff2a2a }), new THREE.MeshBasicMaterial({ color: 0x2a5cff })];
   policeText = new THREE.MeshBasicMaterial({ map: textPlate('POLICE', 256, 64, '#ffffff', '#1d4fbf'), transparent: false });
 }

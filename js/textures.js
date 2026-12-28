@@ -26,7 +26,7 @@ export function facadeAtlas() {
   // plaster noise
   for (let i = 0; i < 9000; i++) { const v = 225 + R() * 30 | 0; g.fillStyle = `rgba(${v},${v - 4},${v - 10},.35)`; g.fillRect(R() * S * 2, R() * S * 2, 2, 2); }
   const glass = (x, y, w, h) => { const gr = g.createLinearGradient(x, y, x + w * .4, y + h); gr.addColorStop(0, '#6f97b4'); gr.addColorStop(.55, '#3d5f7c'); gr.addColorStop(1, '#2c4560'); g.fillStyle = gr; g.fillRect(x, y, w, h); k.fillStyle = '#000'; k.fillRect(x, y, w, h); high(x, y, w, h, 40); };
-  const dark = (x, y, w, h, col, v) => { if (v) high(x, y, w, h, v); g.fillStyle = col; g.fillRect(x, y, w, h); k.fillStyle = '#000'; k.fillRect(x, y, w, h); };
+  const dark = (x, y, w, h, col, v) => { if (v) high(x, y, w, h, v); g.fillStyle = col; g.fillRect(x, y, w, h); k.fillStyle = '#808080'; k.fillRect(x, y, w, h); };
   // cell 0 (0,0): residential window with sunshade + grill
   { const x0 = 0, y0 = 0; const wx = x0 + 62, wy = y0 + 70, ww = 132, wh = 110;
     g.fillStyle = 'rgba(0,0,0,.08)'; g.fillRect(x0, y0 + S - 18, S, 18); // floor band shade
@@ -59,7 +59,7 @@ export function facadeAtlas() {
   for (let i = 0; i < 130; i++) { g.fillStyle = R() < .5 ? 'rgba(110,62,34,.4)' : 'rgba(40,40,42,.3)'; g.fillRect(16 + R() * 224, S + 70 + R() * 80, 1 + R() * 9, 1 + R() * 3); }
   // combine mask into alpha
   const id = g.getImageData(0, 0, S * 2 * Q, S * 2 * Q), md = k.getImageData(0, 0, S * 2 * Q, S * 2 * Q).data;
-  for (let i = 0; i < id.data.length; i += 4) id.data[i + 3] = md[i] > 128 ? 255 : 128;
+  for (let i = 0; i < id.data.length; i += 4) id.data[i + 3] = md[i] > 192 ? 255 : md[i] > 64 ? 150 : 96; // wall, frame, glass
   g.putImageData(id, 0, 0);
   const t = tex(c, false, 8); t.premultiplyAlpha = false; return { map: t, normal: normalFrom(h, 2.6, { soften: 2 }) };
 }

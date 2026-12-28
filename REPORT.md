@@ -135,3 +135,30 @@ The heaviest case is a view filled with road: 220 to 283 ms on Medium, 300 to 34
 **Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions.
 
 **Not tested:** real iPhone or PC FPS and memory, touch on a real phone, full 3-minute rounds.
+
+## Step 6: roughness maps (built, waiting for approval)
+
+**Changed**
+- Roads and junctions have a painted roughness map, stored in the spare channel of the normal map, so it needs no extra texture lookup close up. Water is smooth, polished wheel tracks are half smooth, dust and gravel are rough.
+- Rain puddles lie on the road and in the big potholes. They mirror the sky and get brighter at a low angle. The tar around them looks damp.
+- Futala Lake has moving waves that mirror the sky, with sun glitter.
+- Window glass and vehicle glass shine, dusty panes less. Alloy rims shine a little. Tyres stay matt.
+- The shine comes from a sky formula in `js/gloss.js`. The sky dome uses the same colours.
+
+**Not changed**
+- Reflections show only the sky and sun, not buildings, vehicles or people. Real reflections come with step 13.
+- Car paint and chrome are not shiny yet. That is step 7.
+- Puddles are visual only: no splash and no slipping. The collision map is identical to step 5.
+
+**Benchmark** (average of the same 4 places; 1280x720, software rendering on a cloud CPU with no graphics card)
+
+| Quality | FPS before / after | Frame ms before / after | Triangles | Draw calls |
+|---|---|---|---|---|
+| Medium (phone) | 4.0 / 4.0 | 247 / 253 | 253k, same | 131, same |
+| High (PC) | 3.3 / 3.3 | 303 / 307 | 301k, same | 131, same |
+
+"Before" is step 5, measured again next to step 6. The road normal maps grew from two to four channels, about 8 MB more texture memory (estimate). The lake was not one of the four places measured. These numbers do not predict FPS on a phone or PC.
+
+**Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions.
+
+**Not tested:** real iPhone or PC FPS and memory, touch on a real phone, full 3-minute rounds.

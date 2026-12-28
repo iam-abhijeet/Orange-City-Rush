@@ -9,6 +9,7 @@ import { Effects, Pickups } from './effects.js';
 import { HUD } from './hud.js';
 import { Input } from './input.js';
 import { Sfx } from './audio.js';
+import { SKY } from './gloss.js';
 import { LANDMARKS, ORANGE_STALLS, LAKE, AREAS, CHAI, TRAFFIC_COPS, areaAt } from './map.js';
 import { PAINTS } from './vehicles.js';
 import { clamp, damp, dampAngle, wrapAngle, isMobileUA, isTouchDevice, rng } from './util.js';
@@ -44,16 +45,16 @@ class Game {
   // ---------------- scene ----------------
   setupScene() {
     const s = this.scene;
-    this.horizon = new THREE.Color('#f9c491');
+    this.horizon = SKY.hor.value;
     s.fog = new THREE.Fog(this.horizon, 110, 350); s.background = this.horizon;
     this.hemi = new THREE.HemisphereLight(0xffe0bd, 0x6f6a55, 1.35); s.add(this.hemi);
     this.sun = new THREE.DirectionalLight(0xffc58a, 2.7); this.sun.castShadow = true; s.add(this.sun); s.add(this.sun.target);
     const sc = this.sun.shadow.camera; sc.left = -45; sc.right = 45; sc.top = 45; sc.bottom = -45; sc.near = 1; sc.far = 260; this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 0.05;
-    this.sunDir = new THREE.Vector3(-0.7, 0.5, 0.5).normalize();
+    this.sunDir = SKY.sun.value;
     // gradient sky dome with sun
     const sky = new THREE.Mesh(new THREE.SphereGeometry(380, 32, 16), new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: { top: { value: new THREE.Color('#6a8fd6') }, mid: { value: new THREE.Color('#f2b08e') }, hor: { value: this.horizon }, sun: { value: this.sunDir } },
+      uniforms: SKY,
       vertexShader: 'varying vec3 vp; void main(){ vp = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
       fragmentShader: 'uniform vec3 top, mid, hor, sun; varying vec3 vp; void main(){ float h = vp.y; vec3 c = mix(hor, mid, smoothstep(0.0, 0.18, h)); c = mix(c, top, smoothstep(0.18, 0.7, h)); float sd = max(dot(vp, sun), 0.0); c += vec3(1.0,0.8,0.5) * (pow(sd, 300.0) * 1.4 + pow(sd, 8.0) * 0.35); gl_FragColor = vec4(c, 1.0);\n#include <colorspace_fragment>\n}'
     }));

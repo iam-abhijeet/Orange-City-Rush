@@ -6,7 +6,8 @@ import { R, rng, mat, Batch, bake, merge, segDist, clamp, blobGeo, taperTube, TA
 import { gridGeo, flip, tube } from './shapes.js';
 import { Field, setView } from './instancing.js';
 import { NODES, SEGS, GRAPH, ROADS, AREAS, LANDMARKS, LAKE, ORANGE_STALLS, CHAI, METRO, METRO_STATIONS, WORLD, nodeWidth, nearestRoad, areaAt, inLake } from './map.js';
-import { roadMap, junctionMap, wallAgeMap, pavingMap, grassMap, wearMap, leafMap, barkMap, projected, asphaltMaterial } from './surfaces.js';
+import { roadMap, junctionMap, wallAgeMap, pavingMap, grassMap, wearMap, leafMap, barkMap, projected, asphaltMaterial, waterMaterial } from './surfaces.js';
+import { addGloss } from './gloss.js';
 import { facadeAtlas, SignAtlas, textPlate } from './textures.js';
 
 // ---------------- colliders ----------------
@@ -128,11 +129,13 @@ function buildingMaterial({ map: atlas, normal }, { map: age, normal: ageNormal 
         if (!flatTop && !tiles) { float g = 1.0 - smoothstep(0.0, 1.5, vPos.y + (age.a - 0.3) * 1.2); diffuseColor.rgb *= mix(vec3(1.0), vec3(0.56, 0.52, 0.42), g * (office ? 0.5 : 0.85)); } // splash-back dirt at street level
         // depth: windows set back, sunshades and tiles standing out, peeled paint sunk in; only near enough to see it
         vec2 tilt = vec2(0.0); float bump = flatTop ? 0.0 : 1.0 - smoothstep(0.03, 0.09, length(fwidth(vPos)));
+        float shineRough = 1.0, shineF0 = 0.09, shineLine = 0.42; // plaster is matt, window glass shines, dusty panes less
+        if (!flatTop && !tiles) shineRough = mix(1.0, office ? 0.05 + 0.25 * age.a : 0.08 + 0.7 * age.a, 1.0 - smoothstep(0.42, 0.56, texelColor.a));
         if (bump > 0.0) tilt = ((texture2D(slopeTex, cuv).rg - 0.502) * 2.0 + (office || tiles ? vec2(0.0) : (texture2D(ageSlope, auv).rg - 0.502) * 2.0 * wall)) * bump;
       `).replace('#include <normal_fragment_maps>', `
-        if (bump > 0.0) { vec3 side = normalize(cross(viewMatrix[1].xyz, normal)), up = cross(normal, side); normal = normalize(normal - tilt.x * side - tilt.y * up); }`);
+        if (bump > 0.0) { vec3 side = normalize(cross(viewMatrix[1].xyz, normal)), up = cross(normal, side); normal = normalize(normal - tilt.x * side - tilt.y * up); }`); addGloss(sh);
   };
-  m.customProgramCacheKey = () => 'bldg3';
+  m.customProgramCacheKey = () => 'bldg4';
   return m;
 }
 
@@ -511,7 +514,7 @@ export class City {
     // Futala Lake: water, embankment, promenade, fountain
     { const { x, z, rx, rz } = LAKE; const c = this.chunk(x, z);
       const wg = new THREE.CircleGeometry(1, 48); wg.rotateX(-Math.PI / 2);
-      const water = new THREE.Mesh(wg, new THREE.MeshPhongMaterial({ color: 0x3f93b8, specular: 0xffffff, shininess: 90, transparent: true, opacity: 0.92 }));
+      const water = new THREE.Mesh(wg, waterMaterial({ color: 0x2f7f9c, transparent: true, opacity: 0.94 })); this.anims.push(t => { water.material.time.value = t; });
       water.scale.set(rx, 1, rz); water.position.set(x, 0.12, z); water.receiveShadow = true; water.name = 'lake'; this.group.add(water);
       for (let i = 0; i < 64; i++) { const a = i / 64 * TAU, a2 = (i + 1) / 64 * TAU; const px = x + Math.cos(a) * (rx + 0.6), pz = z + Math.sin(a) * (rz + 0.6), qx = x + Math.cos(a2) * (rx + 0.6), qz = z + Math.sin(a2) * (rz + 0.6); const L = Math.hypot(qx - px, qz - pz) + 0.2; const ang = Math.atan2(qx - px, qz - pz);
         c.p.add(G.rbox, mat((px + qx) / 2, 0.35, (pz + qz) / 2, 0, ang, 0, 1.2, 0.7, L), '#b8ad9a');
