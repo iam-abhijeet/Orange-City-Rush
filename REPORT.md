@@ -331,7 +331,7 @@ In the usual 4 places, where few headlights are in view, the evening result is w
 
 **Not tested:** real iPhone or PC FPS, how the beams look in motion on a real screen, touch on a real phone, full 3-minute rounds.
 
-## Step 13: planar reflections (built, waiting for approval)
+## Step 13: planar reflections (approved)
 
 **Changed**
 - Puddles and the lake show the real city: houses, vehicles, people, neon signs, string lights (`js/mirror.js`). Before, they only showed the sky.
