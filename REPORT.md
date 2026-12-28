@@ -393,3 +393,33 @@ The cloud machine was noisy today: single places moved by up to 22% in both dire
 **Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions. Collision map identical. Loading with the real game loop and switching the sky: 0 errors. Automatic quality still drops beams, then reflections, then the whole quality.
 
 **Not tested:** real iPhone or PC FPS, how rain and smoke move on a real screen, touch on a real phone, full 3-minute rounds.
+
+## Step 15: motion blur (built, waiting for approval)
+
+**Changed**
+- When you drive fast, road, houses, trees and people smear along the direction they pass (`js/blur.js`). It starts at about 40 km/h and is full at about 86 km/h. Things nearby smear most, the far end of the street and the sky stay sharp.
+- Your own vehicle stays sharp. A police car beside you at the same speed also stays sharp, oncoming traffic smears more. This works for the four nearest moving vehicles.
+- The smear is limited to 3.4% of the picture height.
+- Turning the camera does not blur, so looking around stays clear.
+- As asked, it switches off early when the game is slow: with automatic quality, below 50 FPS first the beams, then the reflections, then the blur, and only then the whole quality.
+
+**Not changed**
+- No blur on foot, when driving slowly, or on Low quality.
+- Score, map and buttons are never blurred.
+- Shadow and spray around your vehicle smear with the road.
+- Motion blur cannot be switched off in the menu.
+
+**Benchmark** (1280x720, software rendering on a cloud CPU with no graphics card)
+
+Driving at 26 m/s with full blur, blur switched off and on in turn, median frame ms, 2 places:
+
+| Quality | Night off / on | Evening off / on | Average |
+|---|---|---|---|
+| Medium (phone) | 388 / 441 | 378 / 428 | 383 / 435 (+13%), 2.6 / 2.3 FPS |
+| High (PC) | 432 / 524 | 500 / 520 | 466 / 522 (+12%), 2.1 / 1.9 FPS |
+
+On foot, without blur, step 14 against step 15 in 4 places at night: Medium 362 / 380 ms (+5%), High 411 / 437 ms (+6%), because the depth picture is kept all the time; part of this can be noise. These numbers do not predict FPS on a phone or PC.
+
+**Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions. Collision map identical. Loading with the real game loop and switching the sky: 0 errors. Automatic quality with a pretended 24 FPS: beams off, reflections off, blur off, then Low; with a pretended 58 FPS: nothing changes.
+
+**Not tested:** real iPhone or PC FPS, how the blur feels in motion on a real screen, touch on a real phone, full 3-minute rounds.

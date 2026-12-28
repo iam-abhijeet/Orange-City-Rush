@@ -15,6 +15,7 @@ import { MovingContacts } from './contact.js';
 import { Post } from './post.js';
 import { Beams } from './beams.js';
 import { Mirror, FLAT } from './mirror.js';
+import { MotionBlur } from './blur.js';
 import { Particles } from './particles.js';
 import { onScreen } from './instancing.js';
 import { LANDMARKS, ORANGE_STALLS, LAKE, AREAS, CHAI, TRAFFIC_COPS, areaAt } from './map.js';
@@ -39,7 +40,7 @@ class Game {
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
     installSoftShadows(); this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene = new THREE.Scene(); this.post = new Post(this.renderer);
-    this.camera = new THREE.PerspectiveCamera(60, 1, 0.25, 400); this.camera.layers.enable(FLAT); this.mirror = new Mirror(this.renderer);
+    this.camera = new THREE.PerspectiveCamera(60, 1, 0.25, 400); this.camera.layers.enable(FLAT); this.mirror = new Mirror(this.renderer); this.blur = new MotionBlur();
     this.input = new Input(this.canvas); this.sfx = new Sfx();
     this.qAuto = true; this.q = MOBILE ? 1 : 2; this.fpsWin = []; this.lowCount = 0; this.showFps = false; this.mood = 'evening';
     try { const s = JSON.parse(localStorage.getItem('ocr_settings') || '{}'); if (s.q !== undefined && s.q !== 'auto') { this.qAuto = false; this.q = s.q; } if (s.snd === false) this.sfx.setOn(false); if (s.fps) this.showFps = true; if (MOODS[s.sky]) this.mood = s.sky; } catch (e) { }
@@ -192,6 +193,7 @@ class Game {
     const target = MOBILE ? 30 : 50;
     if (fps < 50 && this.beams.on && this.q > 0 && SKY.lamps.value > 0) { if (++this.lowCount >= 2) { this.beams.on = false; this.lowCount = 0; } return; } // headlight beams are the first thing to go
     if (fps < 50 && this.mirror.on && this.q > 0) { if (++this.lowCount >= 2) { this.mirror.on = false; this.lowCount = 0; } return; } // then the city in the puddles
+    if (fps < 50 && this.blur.on && this.q > 0) { if (++this.lowCount >= 2) { this.blur.on = false; this.lowCount = 0; } return; } // then the motion blur
     if (fps < target - 3 && this.q > 0) { this.lowCount++; if (this.lowCount >= 2) { this.q--; this.lowCount = 0; this.applyQuality(); this.hud.feed(`Graphics set to ${QUALITY[this.q].name} for smoother play`, this.time); } }
     else { this.lowCount = 0; if (fps > (MOBILE ? 55 : 59) && this.q < (MOBILE ? 1 : 2) && this.time > 30 && !this.raisedOnce) { this.raisedOnce = true; this.q++; this.applyQuality(); } }
   }
@@ -223,7 +225,11 @@ class Game {
     if (this.showFps && this.state === 'play') { this.fpsT = (this.fpsT || 0) + dt; if (this.fpsT > 0.5) { this.fpsT = 0; const a = this.frameMs.slice(-60); const f = 1000 / (a.reduce((x, y) => x + y, 0) / a.length); $('fps').textContent = `${f.toFixed(0)} fps · ${this.post.drawn.calls} draws · ${QUALITY[this.q].name}`; } }
     this.autoQuality(raw);
   }
-  draw() { this.mirror.render(this.scene, this.camera, SKY.mirrorY.value, [0, 0.34, 0.45][this.q], 2, this.q > 1 ? 140 : 90, (eye, far) => this.city ? this.city.hideFar(eye, far) : () => { }); this.post.render(this.scene, this.camera, this.q > 0 ? MOODS[this.mood].bloom : 0, MOBILE ? 0 : 4); }
+  draw() {
+    this.mirror.render(this.scene, this.camera, SKY.mirrorY.value, [0, 0.34, 0.45][this.q], 2, this.q > 1 ? 140 : 90, (eye, far) => this.city ? this.city.hideFar(eye, far) : () => { });
+    const blur = this.q > 0 && this.blur.on ? this.blur : null, ride = this.state === 'play' && this.player.vehicle; if (blur) blur.aim(this.camera, ride, ride ? this.allVehicles() : [], this.q > 1);
+    this.post.render(this.scene, this.camera, this.q > 0 ? MOODS[this.mood].bloom : 0, MOBILE ? 0 : 4, blur);
+  }
   // soft dark patches under everything that moves
   updateContacts() {
     const C = this.contacts, eye = this.camera.position; C.begin();

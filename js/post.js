@@ -28,26 +28,30 @@ export class Post {
       }`);
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.final); this.quad.frustumCulled = false; this.stage = new THREE.Scene(); this.stage.add(this.quad); this.eye = new THREE.Camera(); this.drawn = { calls: 0, triangles: 0 };
   }
-  fit(samples) {
-    const s = this.renderer.getDrawingBufferSize(this._s || (this._s = new THREE.Vector2())); if (s.equals(this.size) && samples === this.samples) return; this.free(); this.size.copy(s); this.samples = samples;
+  fit(samples, deep) {
+    const s = this.renderer.getDrawingBufferSize(this._s || (this._s = new THREE.Vector2())); if (s.equals(this.size) && samples === this.samples && deep === this.deep) return; this.free(); this.size.copy(s); this.samples = samples; this.deep = deep;
     const make = (w, h, o) => new THREE.WebGLRenderTarget(Math.max(1, Math.ceil(w)), Math.max(1, Math.ceil(h)), { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false, depthBuffer: false, ...o });
-    this.scene = make(s.x, s.y, { depthBuffer: true, samples }); this.scene.texture.colorSpace = THREE.SRGBColorSpace; this.scene.isXRRenderTarget = true; // three.js' switch for "write display colours into this target", fog included
+    this.scene = make(s.x, s.y, { depthBuffer: true, samples }); if (deep) { this.scene.depthTexture = new THREE.DepthTexture(s.x, s.y, THREE.UnsignedIntType); this.paths = make(s.x / 2, s.y / 2, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }); this.moved = make(s.x, s.y); } this.scene.texture.colorSpace = THREE.SRGBColorSpace; this.scene.isXRRenderTarget = true; // three.js' switch for "write display colours into this target", fog included
     this.mips = []; for (let i = 0, k = 4; i < LEVELS; i++, k *= 2) this.mips.push(make(s.x / k, s.y / k));
   }
-  free() { if (this.scene) { this.scene.dispose(); this.mips.forEach(m => m.dispose()); this.scene = null; } this.size.set(0, 0); }
+  free() { if (this.scene) { this.scene.dispose(); if (this.paths) { this.paths.dispose(); this.moved.dispose(); this.paths = this.moved = null; } this.mips.forEach(m => m.dispose()); this.scene = null; } this.size.set(0, 0); }
   run(material, src, target, step = 1) {
-    material.uniforms.src.value = src.texture; material.uniforms.px.value.set(step / src.width, step / src.height); this.quad.material = material; this.renderer.setRenderTarget(target); this.renderer.render(this.stage, this.eye);
+    if (src) { material.uniforms.src.value = src.texture; if (material.uniforms.px) material.uniforms.px.value.set(step / src.width, step / src.height); } this.quad.material = material; this.renderer.setRenderTarget(target); this.renderer.render(this.stage, this.eye);
   }
-  // power 0 = no bloom; samples = anti-aliasing of the scene
-  render(scene, camera, power, samples) {
+  // power 0 = no bloom; samples = anti-aliasing of the scene; blur = MotionBlur, or nothing when it is switched off
+  render(scene, camera, power, samples, blur) {
     const r = this.renderer, note = () => { this.drawn.calls = r.info.render.calls; this.drawn.triangles = r.info.render.triangles; };
     if (!this.ok || (!power && !samples)) { this.free(); r.render(scene, camera); note(); return; }
-    this.fit(samples); r.setRenderTarget(this.scene); r.render(scene, camera); note();
+    this.fit(samples, !!blur); r.setRenderTarget(this.scene); r.render(scene, camera); note(); let shot = this.scene;
+    if (blur && blur.amount > 0) {
+      const B = blur.uniforms; B.depth.value = this.scene.depthTexture; B.paths.value = this.paths.texture; B.size.value.set(this.scene.width, this.scene.height); B.src.value = null;
+      this.run(blur.path, null, this.paths); this.run(blur.smear, this.scene, this.moved); shot = this.moved;
+    }
     const F = this.final.uniforms; F.power.value = power;
     if (power) {
-      const M = this.mips, clear = r.autoClear; this.run(this.bright, this.scene, M[0]); for (let i = 1; i < LEVELS; i++) this.run(this.down, M[i - 1], M[i]);
+      const M = this.mips, clear = r.autoClear; this.run(this.bright, shot, M[0]); for (let i = 1; i < LEVELS; i++) this.run(this.down, M[i - 1], M[i]);
       r.autoClear = false; for (let i = LEVELS - 1; i > 0; i--) this.run(this.up, M[i], M[i - 1]); r.autoClear = clear; F.bloom.value = M[0].texture;
     }
-    this.run(this.final, this.scene, null);
+    this.run(this.final, shot, null);
   }
 }
