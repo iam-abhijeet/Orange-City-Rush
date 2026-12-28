@@ -362,7 +362,7 @@ Runs differ by several percent; an earlier pair of runs gave +14% and +10%. A re
 
 **Not tested:** real iPhone or PC FPS, how the reflections move on a real screen, touch on a real phone, full 3-minute rounds.
 
-## Step 14: particle system (built, waiting for approval)
+## Step 14: particle system (approved)
 
 **Changed**
 - Rain in both skies, lighter at night (`js/particles.js`). Showers grow and fade over about two minutes. Drops slant when you drive and glow under street lamps.
