@@ -83,3 +83,29 @@ Trees, lamps and stalls stay where they were; the collision map is identical bef
 **Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions.
 
 **Not tested:** real iPhone or PC FPS and memory, touch on a real phone, full 3-minute rounds.
+
+## Step 4: procedural noise (built, waiting for approval)
+
+**Changed**
+- Roads and junctions now mix computed noise into the painted asphalt (`noiseMap` and `asphaltMaterial` in `js/surfaces.js`). The noise is worked out once at load and follows the world position.
+- Stone chips held in tar, visible close to the camera.
+- Older and newer tar: lighter, darker and dusty areas that differ along each road.
+- The 28 m road picture is swapped with a mirrored part of itself along ragged noise edges, so the same cracks no longer repeat in a row.
+- Lane paint is rubbed off in some places, and sand drifts in unevenly from the sides.
+
+**Not changed:** cracks and patches are still flat colour. Real depth comes with normal maps in step 5.
+
+**Benchmark** (average of the same 4 places; 1280x720, software rendering on a cloud CPU with no graphics card)
+
+| Quality | FPS before / after | Frame ms before / after | Triangles | Draw calls |
+|---|---|---|---|---|
+| Medium (phone) | 4.7 / 4.4 | 214 / 230 | 253k, same | 131, same |
+| High (PC) | 3.6 / 3.5 | 275 / 284 | 301k, same | 131, same |
+
+The heaviest case is a view filled with road: 220 to 283 ms on Medium, 300 to 341 ms on High.
+
+"Before" is step 3, measured again next to step 4, so it differs a little from the step 3 table. These numbers do not predict FPS on a phone or PC.
+
+**Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions.
+
+**Not tested:** real iPhone or PC FPS, touch on a real phone, full 3-minute rounds.

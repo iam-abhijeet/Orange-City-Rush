@@ -128,3 +128,39 @@ export function projected(map, { size, blend = false, strength = 1, vertexColors
   };
   m.customProgramCacheKey = () => 'proj' + s + blend + strength; return m;
 }
+
+// ---------------- procedural noise ----------------
+// One seamless tile, computed once: R, G = two gradient-noise fields (5 octaves), B = stone chips (distance to the nearest cell centre), A = a random shade per chip.
+let _noise;
+export function noiseMap() {
+  if (_noise) return _noise; const S = 256, d = new Uint8Array(S * S * 4), R = rng(1971);
+  const field = () => { const oct = [4, 8, 16, 32, 64].map(p => { const g = new Float32Array(p * p * 2); for (let i = 0; i < p * p; i++) { const a = R() * TAU; g[i * 2] = Math.cos(a); g[i * 2 + 1] = Math.sin(a); } return { p, g }; });
+    const out = new Float32Array(S * S); let lo = 9, hi = -9; const fade = t => t * t * t * (t * (t * 6 - 15) + 10);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { let v = 0, a = 1; for (const { p, g } of oct) { const fx = x / S * p, fy = y / S * p, x0 = fx | 0, y0 = fy | 0, u = fx - x0, w = fy - y0, x1 = (x0 + 1) % p, y1 = (y0 + 1) % p; const n = (i, j, dx, dy) => { const k = (j * p + i) * 2; return g[k] * dx + g[k + 1] * dy; }; const U = fade(u), W = fade(w), top = n(x0, y0, u, w) * (1 - U) + n(x1, y0, u - 1, w) * U, bot = n(x0, y1, u, w - 1) * (1 - U) + n(x1, y1, u - 1, w - 1) * U; v += (top * (1 - W) + bot * W) * a; a *= 0.55; } out[y * S + x] = v; if (v < lo) lo = v; if (v > hi) hi = v; }
+    return i => (out[i] - lo) / (hi - lo) * 255; };
+  const f = field(), h = field(), C = 26, cx = [], cy = [], cs = []; for (let i = 0; i < C * C; i++) { cx.push(R()); cy.push(R()); cs.push(R()); }
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const px = x / S * C, py = y / S * C, ix = px | 0, iy = py | 0; let b = 9, id = 0; for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) { const k = ((iy + j + C) % C) * C + (ix + i + C) % C, q = Math.hypot(ix + i + cx[k] - px, iy + j + cy[k] - py) / (0.6 + 0.5 * cs[k]); if (q < b) { b = q; id = cs[k]; } } const o = (y * S + x) * 4; d[o] = f(y * S + x); d[o + 1] = h(y * S + x); d[o + 2] = Math.min(255, b * 255); d[o + 3] = id * 255; }
+  const t = new THREE.DataTexture(d, S, S, THREE.RGBAFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 2; t.needsUpdate = true; return _noise = t;
+}
+// Asphalt: the painted map plus world-space noise, so no two stretches of road look alike. lanes = false for junctions.
+export function asphaltMaterial(map, lanes) {
+  const m = new THREE.MeshLambertMaterial({ map });
+  m.onBeforeCompile = sh => {
+    sh.uniforms.noiseTex = { value: noiseMap() };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vGround;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = position.xz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D noiseTex; varying vec2 vGround;').replace('#include <map_fragment>', `
+      vec4 wide = texture2D(noiseTex, vGround / 97.0), mid = texture2D(noiseTex, vec2(0.8 * vGround.x + 0.6 * vGround.y, 0.8 * vGround.y - 0.6 * vGround.x) / 17.0);
+      // two different stretches of the painted map, swapped along a ragged noise edge: hides the repeat
+      float pick = smoothstep(0.47, 0.53, wide.r * 0.75 + mid.g * 0.25);
+      vec3 road = mix(texture2D(map, vMapUv).rgb, texture2D(map, ${lanes ? 'vec2(1.0 - vMapUv.x, vMapUv.y + 0.25)' : 'vec2(-vMapUv.y, vMapUv.x) + 0.37'}).rgb, pick);
+      ${lanes ? `float paint = smoothstep(0.2, 0.36, road.r); road = mix(road, vec3(0.105, 0.102, 0.1), paint * smoothstep(0.52, 0.74, mid.r) * 0.8); // lane paint rubbed off in places` : ''}
+      float tone = 0.62 + 0.92 * wide.g; tone *= 0.8 + 0.4 * mid.g;                     // old and newer tar, sun-bleached and dark areas
+      road *= tone; road = mix(road, vec3(dot(road, vec3(0.333))) * vec3(1.16, 1.02, 0.86), 0.7 * smoothstep(0.45, 0.8, mid.r)); // brown dust film
+      ${lanes ? `float edge = min(vMapUv.x, 1.0 - vMapUv.x); road = mix(road, vec3(0.3, 0.215, 0.13) * (0.7 + 0.6 * mid.g), 0.75 * smoothstep(0.1, 0.0, edge - 0.13 * (mid.r - 0.45))); // sand drifting in from the sides` : ''}
+      float px = length(fwidth(vGround)), near = 1.0 - smoothstep(0.009, 0.038, px);
+      if (near > 0.0) { vec4 chip = texture2D(noiseTex, vGround / 0.46); float stone = 1.0 - smoothstep(0.35, 0.62, chip.b); // stone chips held in tar
+        road *= mix(1.0, mix(0.7, 0.98 + 0.85 * chip.a * chip.a, stone), near * 0.8); }
+      diffuseColor.rgb *= road;`);
+  };
+  m.customProgramCacheKey = () => 'asphalt' + lanes; return m;
+}

@@ -6,7 +6,7 @@ import { R, rng, mat, Batch, bake, merge, segDist, clamp, blobGeo, taperTube, TA
 import { gridGeo, flip, tube } from './shapes.js';
 import { Field, setView } from './instancing.js';
 import { NODES, SEGS, GRAPH, ROADS, AREAS, LANDMARKS, LAKE, ORANGE_STALLS, CHAI, METRO, METRO_STATIONS, WORLD, nodeWidth, nearestRoad, areaAt, inLake } from './map.js';
-import { roadMap, junctionMap, wallAgeMap, pavingMap, grassMap, wearMap, leafMap, barkMap, projected } from './surfaces.js';
+import { roadMap, junctionMap, wallAgeMap, pavingMap, grassMap, wearMap, leafMap, barkMap, projected, asphaltMaterial } from './surfaces.js';
 import { facadeAtlas, SignAtlas, textPlate } from './textures.js';
 
 // ---------------- colliders ----------------
@@ -224,8 +224,8 @@ export class City {
       props: projected(wearMap(), { size: 3.6, strength: 0.85 }),
       leaf: projected(leafMap(), { size: 1.5, blend: true, strength: 0.75, vertexColors: false }),
       bark: projected(barkMap(), { size: [0.8, 1.6], blend: true, strength: 0.9 }),
-      road: new THREE.MeshLambertMaterial({ map: roadMap() }),
-      junction: new THREE.MeshLambertMaterial({ map: junctionMap() }),
+      road: asphaltMaterial(roadMap(), true),
+      junction: asphaltMaterial(junctionMap(), false),
       ground: new THREE.MeshLambertMaterial({ map: grassMap() }),
       pave: new THREE.MeshLambertMaterial({ map: pavingMap() }),
     };
