@@ -273,7 +273,7 @@ Triangles and draw calls of the main picture are the same. The new shadow caster
 
 **Not tested:** real iPhone or PC FPS, how the shadow edges look in motion on a real screen, touch on a real phone, full 3-minute rounds.
 
-## Step 11: emissive maps + bloom (built, waiting for approval)
+## Step 11: emissive maps + bloom (approved)
 
 **Changed**
 - Windows light up: every window has its own lamp, colour and curtain, and more than half stay dark. Open shops glow under their shutters. In the evening the same lights are on, but weaker.
