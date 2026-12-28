@@ -2,8 +2,9 @@
 // Static geometry is merged per 100 m chunk (3 meshes per chunk) so frustum culling keeps draw calls low.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { R, rng, mat, Batch, bake, merge, segDist, clamp, blobGeo, TAU } from './util.js';
-import { gridGeo, flip } from './shapes.js';
+import { R, rng, mat, Batch, bake, merge, segDist, clamp, blobGeo, taperTube, TAU } from './util.js';
+import { gridGeo, flip, tube } from './shapes.js';
+import { Field, setView } from './instancing.js';
 import { NODES, SEGS, GRAPH, ROADS, AREAS, LANDMARKS, LAKE, ORANGE_STALLS, CHAI, METRO, METRO_STATIONS, WORLD, nodeWidth, nearestRoad, areaAt, inLake } from './map.js';
 import { facadeAtlas, roadTexture, groundTexture, pavingTexture, SignAtlas, textPlate } from './textures.js';
 
@@ -178,10 +179,24 @@ const G = {
   sph: new THREE.SphereGeometry(0.5, 10, 8),
   fruit: new THREE.SphereGeometry(0.5, 12, 8),
   rim: new THREE.TorusGeometry(0.34, 0.045, 8, 26),
+  rimLo: new THREE.TorusGeometry(0.34, 0.045, 4, 12),
   sphLo: new THREE.SphereGeometry(0.5, 7, 5),
-  trunk: new THREE.CylinderGeometry(0.16, 0.3, 1, 6, 1, true),
 };
-const CROWNS = [0, 1, 2].map(i => { const b = new Batch(); b.add(blobGeo(1.55, 1, 11 + i, 0.2), mat(0, 0, 0)); b.add(blobGeo(1.15, 1, 21 + i, 0.2), mat(0.95, -0.2, 0.3)); b.add(blobGeo(1.1, 1, 31 + i, 0.2), mat(-0.8, 0.1, -0.6)); const g = b.build(); g.deleteAttribute('color'); return g; });
+// ---------------- instanced scenery models ----------------
+// tree crown: overlapping leaf clumps with soft bumps. Higher detail follows the same outline, so distance switches stay hidden.
+const CLUMPS = [[1.55, 0, 0, 0], [1.15, 0.95, -0.2, 0.3], [1.1, -0.8, 0.1, -0.6], [0.95, 0.15, 0.75, -0.35], [0.85, -0.55, -0.15, 0.85], [0.8, 0.55, 0.35, -0.95]];
+function crownGeo(k, details) { const b = new Batch(); details.forEach((d, i) => { const [r, x, y, z] = CLUMPS[i]; b.add(blobGeo(r, d, 11 + i * 10 + k, 0.2), mat(x, y, z)); }); const g = b.build(); g.deleteAttribute('color'); return g; }
+function trunkGeo(near) { // height 1 = 3.2 m: root flare, slight bend, branches into the crown
+  const b = new Batch(), v = (x, y, z) => new THREE.Vector3(x, y, z); const limb = (pts, r0, r1, flare = 0) => b.add(flip(taperTube(new THREE.CatmullRomCurve3(pts), near ? 12 : 3, near ? 14 : 5, t => r0 + (r1 - r0) * t + flare * Math.pow(1 - t, 6))), null, '#6b4a30');
+  limb([v(0, -0.5, 0), v(0, 0.1, 0), v(0.06, 1.1, 0.03), v(-0.04, 2.3, -0.02), v(0.02, 3.6, 0)], 0.25, 0.14, near ? 0.3 : 0.1);
+  if (near) { limb([v(0, 2.0, 0), v(0.4, 2.8, 0.15), v(0.8, 3.5, 0.25)], 0.12, 0.06); limb([v(0, 2.3, 0), v(-0.35, 3.0, -0.25), v(-0.65, 3.7, -0.5)], 0.11, 0.05); } return b.build();
+}
+function lampGeo(near) { // origin at the foot, arm along +z
+  const b = new Batch(), n = near ? 12 : 5; b.add(new THREE.CylinderGeometry(0.055, 0.09, 6.5, n), mat(0, 3.25, 0), '#4a5560'); b.add(new THREE.CylinderGeometry(0.13, 0.2, 0.5, n), mat(0, 0.25, 0), '#3b444c');
+  b.add(tube([[0, 6.45, 0], [0, 6.85, 0.12], [0, 7.0, 0.55], [0, 6.94, 1.2]], 0.05, near ? 16 : 4, near ? 8 : 4), null, '#4a5560'); if (near) b.add(new THREE.TorusGeometry(0.075, 0.03, 6, 14).rotateX(Math.PI / 2), mat(0, 6.4, 0), '#3b444c');
+  b.add(new THREE.SphereGeometry(0.5, near ? 18 : 7, near ? 8 : 3, 0, TAU, 0, Math.PI / 2), mat(0, 6.88, 1.3, 0, 0, 0, 0.46, 0.3, 0.85), '#3b444c'); b.add(new THREE.SphereGeometry(0.5, near ? 18 : 7, near ? 10 : 4), mat(0, 6.88, 1.3, 0, 0, 0, 0.4, 0.2, 0.76), '#fff4d0'); return b.build();
+}
+const BULBS = ['#ffd27a', '#ff9d5c', '#fff0b8', '#ffb347'];
 
 export class City {
   constructor(scene, quality) {
@@ -203,10 +218,18 @@ export class City {
       pave: new THREE.MeshLambertMaterial({ map: pavingTexture(), vertexColors: true }),
     };
     this.mat.ground.map.repeat.set(60, 60);
+    const leaf = new THREE.MeshLambertMaterial({ color: 0xffffff }), P = this.mat.props;
+    this.f = {
+      crown: new Field(this.group, 'crown', [{ to: 20, meshes: [0, 1, 2].map(k => ({ geo: crownGeo(k, [8, 6, 6, 5, 5, 5]), material: leaf, tint: true, shadow: true, variant: k })) }, { to: 48, meshes: [0, 1, 2].map(k => ({ geo: crownGeo(k, [4, 3, 3, 3, 3, 3]), material: leaf, tint: true, shadow: true, variant: k })) }, { to: 120, meshes: [{ geo: crownGeo(0, [2, 1, 1, 1]), material: leaf, tint: true, shadow: true }] }, { to: 420, meshes: [{ geo: crownGeo(0, [1, 0, 0]), material: leaf, tint: true }] }], { radius: 3.6, height: 4.5 }),
+      trunk: new Field(this.group, 'trunk', [{ to: 42, meshes: [{ geo: trunkGeo(true), material: P, shadow: true }] }, { to: 200, meshes: [{ geo: trunkGeo(false), material: P, shadow: true }] }], { radius: 2.6, height: 2 }),
+      lamp: new Field(this.group, 'lamp', [{ to: 45, meshes: [{ geo: lampGeo(true), material: P, shadow: true }] }, { to: 300, meshes: [{ geo: lampGeo(false), material: P, shadow: true }] }], { radius: 4, height: 3.5 }),
+      santra: new Field(this.group, 'santra', [{ to: 40, meshes: [{ geo: this.santraGeo(true), material: P, shadow: true }] }, { to: 320, meshes: [{ geo: this.santraGeo(false), material: P, shadow: true }] }], { radius: 2.4, height: 2 }),
+      chai: new Field(this.group, 'chai', [{ to: 40, meshes: [{ geo: this.chaiGeo(true), material: P, shadow: true }] }, { to: 320, meshes: [{ geo: this.chaiGeo(false), material: P, shadow: true }] }], { radius: 2.6, height: 2 }),
+    };
     await step('Laying roads', 0.1); this.buildGround(); this.buildRoads();
     await step('Raising landmarks', 0.25); this.buildLandmarks();
     await step('Building Sitabuldi and friends', 0.4); this.buildBuildings();
-    await step('Planting neem trees', 0.65); this.buildTrees(); this.buildSigns(); this.buildStalls(); this.buildChai(); this.buildMetro(); this.buildMarket();
+    await step('Planting neem trees', 0.65); this.buildTrees(); this.buildSigns(); this.buildStalls(); this.buildChai(); this.buildMetro(); this.buildMarket(); this.buildStringLights();
     await step('Painting signboards', 0.8);
     const signTex = this.signs.texture();
     this.mat.sign = new THREE.MeshLambertMaterial({ map: signTex, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: 0.35 });
@@ -219,9 +242,9 @@ export class City {
       };
       add(c.b, this.mat.bldg, 'b'); add(c.p, this.mat.props, 'p'); add(c.s, this.mat.sign, 's');
     }
-    this.chunks.clear();
+    this.chunks.clear(); for (const k in this.f) this.f[k].build();
   }
-  setShadows(on) { for (const m of this.staticMeshes) m.castShadow = on && m.name !== 's'; }
+  setShadows(on) { for (const m of this.staticMeshes) m.castShadow = on && m.name !== 's'; for (const k in this.f) this.f[k].setShadows(on); }
 
   buildGround() {
     const g = new THREE.PlaneGeometry(WORLD * 2.6, WORLD * 2.6); g.rotateX(-Math.PI / 2);
@@ -246,7 +269,7 @@ export class City {
         sb.add(G.box, mat(cx, 0.08, cz, 0, ang, 0, 3.2, 0.16, L), '#d7cfc2');
         sb.add(G.box, mat(cx - nx * 1.55, 0.09, cz - nz * 1.55, 0, ang, 0, 0.22, 0.2, L), '#ece6da');
         // lamps every 34 m on outer edge
-        for (let t = ta + 6; t < s.len - tb - 4; t += 34) this.lampSpots.push([s.ax + s.dx * t + nx * (s.w / 2 + 0.5), s.az + s.dz * t + nz * (s.w / 2 + 0.5), Math.atan2(-nx, -nz), side]);
+        for (let t = ta + 6; t < s.len - tb - 4; t += 34) this.lampSpots.push([s.ax + s.dx * t + nx * (s.w / 2 + 0.5), s.az + s.dz * t + nz * (s.w / 2 + 0.5), Math.atan2(-nx, -nz), side, s, t]);
         // trees along outer edge of sidewalk
         for (let t = ta + 14; t < s.len - tb - 6; t += 22 + this.R() * 10) this.treeSpots = (this.treeSpots || []).concat([[s.ax + s.dx * t + nx * (s.w / 2 + 3.9), s.az + s.dz * t + nz * (s.w / 2 + 3.9)]]);
       }
@@ -267,13 +290,8 @@ export class City {
     const rg = rb.build(); const rm = new THREE.Mesh(rg, this.mat.road); rm.receiveShadow = true; rm.name = 'roads'; this.group.add(rm);
     rm.material.polygonOffset = true; rm.material.polygonOffsetFactor = -1; rm.material.polygonOffsetUnits = -2;
     const sm = new THREE.Mesh(sb.build(), this.mat.props); sm.receiveShadow = true; sm.name = 'sidewalks'; this.group.add(sm);
-    // lamps (merged into chunks)
     for (const [x, z, ang] of this.lampSpots) {
-      const c = this.chunk(x, z).p; const ox = Math.sin(ang) * 1.3, oz = Math.cos(ang) * 1.3;
-      c.add(G.cylLo, mat(x, 3.5, z, 0, 0, 0, 0.16, 7, 0.16), '#4a5560');
-      c.add(G.cylLo, mat(x, 0.25, z, 0, 0, 0, 0.36, 0.5, 0.36), '#3b444c');
-      c.add(G.box, mat(x + ox * 0.5, 6.95, z + oz * 0.5, 0, ang, 0, 0.12, 0.12, 1.4), '#4a5560');
-      c.add(G.sph, mat(x + ox, 6.86, z + oz, 0, ang, 0, 0.5, 0.26, 0.85), '#fff4d0');
+      this.f.lamp.add(mat(x, 0, z, 0, ang, 0), { lift: 3.5 });
       this.col.addCircle(x, z, 0.25, 7, 'lamp');
     }
   }
@@ -376,10 +394,10 @@ export class City {
     batch.add(g, (M ? M.clone() : new THREE.Matrix4()).multiply(mat(x, y, z, 0, ry, 0)), '#ffffff');
   }
   tree(x, z, s = 1, collide = true, color) {
-    const c = this.chunk(x, z).p; const R = this.R; const k = R.int(0, 2);
+    const R = this.R; const k = R.int(0, 2);
     const col = color || new THREE.Color().setHSL(R.range(0.22, 0.33), R.range(0.35, 0.55), R.range(0.28, 0.4));
-    c.add(G.trunk, mat(x, 1.6 * s, z, 0, R() * 6, 0, s, 3.2 * s, s), '#6b4a30');
-    c.add(CROWNS[k], mat(x, 4.2 * s, z, 0, R() * 6, 0, s * R.range(1.1, 1.4), s * R.range(0.95, 1.2), s * R.range(1.1, 1.4)), col);
+    const trunk = mat(x, 0, z, 0, R() * 6, 0, s), crown = mat(x, 4.2 * s, z, 0, R() * 6, 0, s * R.range(1.1, 1.4), s * R.range(0.95, 1.2), s * R.range(1.1, 1.4));
+    this.f.trunk.add(trunk, { scale: s, lift: 2 * s }); this.f.crown.add(crown, { scale: s, variant: k, color: col });
     if (collide) this.col.addCircle(x, z, 0.35 * s + 0.1, 8, 'tree');
     this.trees.push([x, z]);
   }
@@ -526,36 +544,44 @@ export class City {
     this.col.addCircle(x + ca * (-w / 2 + 0.3), z - sa * (-w / 2 + 0.3), 0.2, 3); this.col.addCircle(x + ca * (w / 2 - 0.3), z - sa * (w / 2 - 0.3), 0.2, 3);
   }
   // curved cloth canopy: striped barrel roof with a scalloped edge
-  awning(P, w, d, y, rise, cols, stripes = 8) {
+  awning(P, w, d, y, rise, cols, near = true, stripes = 8) {
     for (let i = 0; i < stripes; i++) {
       const x0 = -w / 2 + w * i / stripes, sw = w / stripes; const at = (u, v) => { const p = v * 2 - 1, q = u * 2 - 1; const edge = Math.max(0, Math.abs(p) - 0.86) / 0.14; return new THREE.Vector3(x0 + sw * u, y + rise * Math.pow(Math.max(0, 1 - Math.pow(Math.abs(p), 2.4)), 0.8) - edge * (0.05 + 0.13 * Math.sqrt(1 - q * q)) - 0.05 * Math.sin(Math.PI * v) * (1 - q * q), p * d / 2); };
-      const g = gridGeo(6, 18, at, new THREE.Vector3(x0 + sw / 2, y - 3, 0)); P(g, null, cols[i % cols.length]); P(flip(g.clone()).translate(0, -0.012, 0), null, cols[i % cols.length]);
+      const g = gridGeo(near ? 6 : 2, near ? 18 : 8, at, new THREE.Vector3(x0 + sw / 2, y - 3, 0)); P(g, null, cols[i % cols.length]); P(flip(g.clone()).translate(0, -0.012, 0), null, cols[i % cols.length]);
     }
+  }
+  santraGeo(near) { // santra cart, origin on the ground
+    const b = new Batch(), P = (g, m, col) => b.add(g, m, col);
+    P(G.rbox, mat(0, 0.95, 0, 0, 0, 0, 2.6, 0.2, 1.4), '#8a5a35'); P(G.rbox, mat(0, 0.6, 0, 0, 0, 0, 2.4, 0.5, 1.2), '#a8733f');
+    for (const wx of [-0.9, 0.9]) for (const wz of [-0.72, 0.72]) { P(near ? G.rim : G.rimLo, mat(wx, 0.38, wz), '#3a2a1e'); P(G.sph, mat(wx, 0.38, wz, 0, 0, 0, 0.15, 0.15, 0.16), '#c98a3a'); for (let i = 0; i < 4; i++) P(G.cylLo, mat(wx, 0.38, wz, 0, 0, i * Math.PI / 4, 0.035, 0.68, 0.035), '#a8733f'); }
+    for (const px of [-1.2, 1.2]) for (const pz of [-0.6, 0.6]) P(near ? G.cyl : G.cylLo, mat(px, 1.95, pz, 0, 0, 0, 0.07, 2.1, 0.07), '#6b4a30');
+    this.awning(P, 3.0, 1.95, 2.78, 0.36, ['#ff7a1a', '#ffffff'], near);
+    let k = 0; for (let layer = 0; layer < 3; layer++) for (let ix = -3 + layer; ix <= 3 - layer; ix++) for (let iz = -1 + (layer > 1 ? 1 : 0); iz <= 1 - (layer > 1 ? 1 : 0); iz++) { P(near ? G.fruit : G.sphLo, mat(ix * 0.3, 1.2 + layer * 0.24, iz * 0.3 + (layer % 2) * 0.05, 0, 0, 0, 0.28), (k++ % 5) ? '#ff8a1f' : '#ffa53a'); }
+    return b.build();
   }
   buildStalls() {
     const uv = this.signs.sign('Nagpur Oranges', 'नागपुरी संत्री · ₹40/kg', 'shop', ['#ff7a1a', '#fff', '#fff6c0']);
     this.stalls = [];
     for (const [x, z, a] of ORANGE_STALLS) {
-      const c = this.chunk(x, z); const M = mat(x, 0, z, 0, a, 0); const P = (g, m, col) => c.p.add(g, m ? M.clone().multiply(m) : M, col);
-      P(G.rbox, mat(0, 0.95, 0, 0, 0, 0, 2.6, 0.2, 1.4), '#8a5a35'); P(G.rbox, mat(0, 0.6, 0, 0, 0, 0, 2.4, 0.5, 1.2), '#a8733f');
-      for (const wx of [-0.9, 0.9]) for (const wz of [-0.72, 0.72]) { P(G.rim, mat(wx, 0.38, wz), '#3a2a1e'); P(G.sph, mat(wx, 0.38, wz, 0, 0, 0, 0.15, 0.15, 0.16), '#c98a3a'); for (let i = 0; i < 4; i++) P(G.cylLo, mat(wx, 0.38, wz, 0, 0, i * Math.PI / 4, 0.035, 0.68, 0.035), '#a8733f'); }
-      for (const px of [-1.2, 1.2]) for (const pz of [-0.6, 0.6]) P(G.cyl, mat(px, 1.95, pz, 0, 0, 0, 0.07, 2.1, 0.07), '#6b4a30');
-      this.awning(P, 3.0, 1.95, 2.78, 0.36, ['#ff7a1a', '#ffffff']);
-      let k = 0; for (let layer = 0; layer < 3; layer++) for (let ix = -3 + layer; ix <= 3 - layer; ix++) for (let iz = -1 + (layer > 1 ? 1 : 0); iz <= 1 - (layer > 1 ? 1 : 0); iz++) { P(G.fruit, mat(ix * 0.3, 1.2 + layer * 0.24, iz * 0.3 + (layer % 2) * 0.05, 0, 0, 0, 0.28), (k++ % 5) ? '#ff8a1f' : '#ffa53a'); }
+      const c = this.chunk(x, z); const M = mat(x, 0, z, 0, a, 0); this.f.santra.add(M, { lift: 1.4 });
       this.signQuad(c.s, M, 0, 2.3, 0.62, 2.4, 0.6, uv); this.signQuad(c.s, M, 0, 2.3, -0.62, 2.4, 0.6, uv, Math.PI);
       this.col.addBox(x, z, 1.35, 0.75, -a, 2.6, 'stall'); this.stalls.push([x, z]);
     }
   }
+  chaiGeo(near) {
+    const b = new Batch(), P = (g, m, col) => b.add(g, m, col);
+    P(G.rbox, mat(0, 0.55, 0, 0, 0, 0, 2.4, 1.1, 1.4), '#2f8f5b'); P(G.box, mat(0, 1.13, 0, 0, 0, 0, 2.5, 0.08, 1.5), '#e8dcc0');
+    for (const px of [-1.15, 1.15]) for (const pz of [-0.65, 0.65]) P(G.cylLo, mat(px, 1.85, pz, 0, 0, 0, 0.07, 1.5, 0.07), '#6b4a30');
+    this.awning(P, 2.9, 1.95, 2.52, 0.32, ['#c0392b', '#f3e3c3'], near);
+    P(G.cyl, mat(-0.6, 1.35, 0, 0, 0, 0, 0.35, 0.4, 0.35), '#c9ced3'); P(G.cone, mat(-0.6, 1.62, 0, 0, 0, 0, 0.25, 0.15, 0.25), '#c9ced3'); P(G.cylLo, mat(-0.32, 1.4, 0, 0, 0, Math.PI / 2.6, 0.05, 0.25, 0.05), '#c9ced3');
+    for (let i = 0; i < 5; i++) P(G.cylLo, mat(0.2 + i * 0.16, 1.22, 0.3, 0, 0, 0, 0.06, 0.1, 0.06), '#c98a3a');
+    for (const bx of [-1.6, 1.8]) P(G.rbox, mat(bx, 0.25, 1.4, 0, 0, 0, 1.4, 0.12, 0.4), '#8a5a3a');
+    return b.build();
+  }
   buildChai() {
     const uv = this.signs.sign('Chai Tapri', 'चाय · कटिंग ₹10', 'shop', ['#2f6b3a', '#fff', '#ffe14d']);
     for (const [x, z, a] of CHAI) {
-      const c = this.chunk(x, z); const M = mat(x, 0, z, 0, a, 0); const P = (g, m, col) => c.p.add(g, m ? M.clone().multiply(m) : M, col);
-      P(G.rbox, mat(0, 0.55, 0, 0, 0, 0, 2.4, 1.1, 1.4), '#2f8f5b'); P(G.box, mat(0, 1.13, 0, 0, 0, 0, 2.5, 0.08, 1.5), '#e8dcc0');
-      for (const px of [-1.15, 1.15]) for (const pz of [-0.65, 0.65]) P(G.cylLo, mat(px, 1.85, pz, 0, 0, 0, 0.07, 1.5, 0.07), '#6b4a30');
-      this.awning(P, 2.9, 1.95, 2.52, 0.32, ['#c0392b', '#f3e3c3']);
-      P(G.cyl, mat(-0.6, 1.35, 0, 0, 0, 0, 0.35, 0.4, 0.35), '#c9ced3'); P(G.cone, mat(-0.6, 1.62, 0, 0, 0, 0, 0.25, 0.15, 0.25), '#c9ced3'); P(G.cylLo, mat(-0.32, 1.4, 0, 0, 0, Math.PI / 2.6, 0.05, 0.25, 0.05), '#c9ced3');
-      for (let i = 0; i < 5; i++) P(G.cylLo, mat(0.2 + i * 0.16, 1.22, 0.3, 0, 0, 0, 0.06, 0.1, 0.06), '#c98a3a');
-      for (const bx of [-1.6, 1.8]) P(G.rbox, mat(bx, 0.25, 1.4, 0, 0, 0, 1.4, 0.12, 0.4), '#8a5a3a');
+      const c = this.chunk(x, z); const M = mat(x, 0, z, 0, a, 0); this.f.chai.add(M, { lift: 1.4 });
       this.signQuad(c.s, M, 0, 2.05, 0.76, 2.4, 0.6, uv); this.signQuad(c.s, M, 0, 2.05, -0.76, 2.4, 0.6, uv, Math.PI);
       this.col.addBox(x, z, 1.25, 0.75, -a, 2.5, 'chai');
     }
@@ -586,9 +612,33 @@ export class City {
     c.p.add(new THREE.PlaneGeometry(40, 30).rotateX(-Math.PI / 2), mat(x, 0.04, z), '#d9c7a8');
     const cols = ['#ff7a1a', '#ffd23a', '#2f8f5b', '#e84a7f', '#2b6fb3'];
     for (const zz of [z - 8, z + 8]) for (let i = 0; i < 20; i++) c.p.add(new THREE.ConeGeometry(0.35, 0.6, 3), mat(x - 19 + i * 2, 4.2 - Math.sin(i / 19 * Math.PI) * 0.8, zz, Math.PI, 0, 0), cols[i % 5]);
-    for (const xx of [x - 20, x + 20]) for (const zz of [z - 8, z + 8]) c.p.add(G.cylLo, mat(xx, 2.2, zz, 0, 0, 0, 0.12, 4.4, 0.12), '#6b4a30');
+    for (const xx of [x - 20, x - 10, x, x + 10, x + 20]) for (const zz of [z - 8, z + 8]) c.p.add(G.cylLo, mat(xx, 2.2, zz, 0, 0, 0, 0.12, 4.4, 0.12), '#6b4a30');
     for (let i = 0; i < 14; i++) c.p.add(G.rbox, mat(x - 16 + (i % 7) * 5, 0.3, z + (i < 7 ? -12 : 12), 0, i * 0.7, 0, 0.8, 0.5, 0.6), '#a8733f');
     this.signPost(x - 18, z - 14, 0, this.signs.sign('Santra Market', 'संत्रा मार्केट', 'area'), 5.2, 1.3);
+  }
+  // festive bulbs on hanging wires: between lamp posts, across the road and around the stalls
+  buildStringLights() {
+    // unit wire: z 0..1, sag 1; x is the wire radius. Vertical thickness comes from a second, crossed strip, so sag scaling cannot flatten it.
+    const strip = n => { const b = new Batch(); for (const up of [0, 1]) b.add(gridGeo(n, 1, (u, v) => { const q = u * 2 - 1, w = v * 2 - 1; return new THREE.Vector3(up ? 0 : w, q * q - 1 + (up ? w * 0.014 : 0), u); }, new THREE.Vector3(up ? -1 : 0, up ? 0 : -9, 0.5))); const g = b.build(); g.deleteAttribute('color'); return g; };
+    const wm = new THREE.MeshBasicMaterial({ color: 0x2a2622, side: THREE.DoubleSide }), bm = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const bulb = near => { const b = new Batch(); b.add(new THREE.SphereGeometry(1, near ? 12 : 5, near ? 9 : 3), mat(0, -1.1, 0, 0, 0, 0, 1, 1.2, 1)); const g = b.build(); g.deleteAttribute('color'); return g; };
+    const cap = new THREE.CylinderGeometry(0.42, 0.55, 0.7, 8).translate(0, 0.25, 0);
+    this.f.wire = new Field(this.group, 'wire', [{ to: 60, meshes: [{ geo: strip(20), material: wm }] }, { to: 110, meshes: [{ geo: strip(8), material: wm }] }], { radius: 1, receive: false });
+    this.f.bulb = new Field(this.group, 'bulb', [{ to: 28, meshes: [{ geo: bulb(true), material: bm, tint: true }, { geo: cap, material: wm }] }, { to: 170, meshes: [{ geo: bulb(false), material: bm, tint: true }] }], { radius: 0.3, receive: false });
+    let n = 0; const cols = BULBS.map(c => new THREE.Color(c));
+    const hang = (ax, ay, az, bx, by, bz, sag, gap = 1.1, size = 0.075) => {
+      const L = Math.hypot(bx - ax, bz - az), ang = Math.atan2(bx - ax, bz - az), mid = this.col.pointBlocked((ax + bx) / 2, (az + bz) / 2, Math.min(ay, by) - sag); if (mid) return;
+      const m = mat(ax, ay, az, 0, ang, 0, 0.014, sag, L); const e = m.elements; e[9] = by - ay; this.f.wire.add(m, { scale: L });
+      const k = Math.max(2, Math.round(L / gap)); for (let i = 1; i < k; i++) { const u = i / k, q = u * 2 - 1; this.f.bulb.add(mat(ax + (bx - ax) * u, ay + (by - ay) * u + sag * (q * q - 1), az + (bz - az) * u, 0, 0, 0, size), { color: cols[n++ % cols.length] }); }
+    };
+    const festive = new Set(['Sitabuldi', 'Zero Mile', 'Santra Market', 'Dharampeth', 'Sadar']); const by = new Map(); const H = 6.35;
+    for (const l of this.lampSpots) { const a = areaAt(l[0], l[1]); if (!a || !festive.has(a[0])) continue; const k = l[4].id + '/' + l[3]; if (!by.has(k)) by.set(k, []); by.get(k).push(l); }
+    for (const [k, list] of by) for (let i = 0; i < list.length; i++) {
+      const p = list[i], q = list[i + 1]; if (q && q[5] - p[5] < 40) hang(p[0], H, p[1], q[0], H, q[1], 1.5); // along the footpath
+      if (p[3] === 1) { const o = (by.get(p[4].id + '/-1') || []).find(o => o[5] === p[5]); if (o) hang(p[0], H, p[1], o[0], H, o[1], 0.9); } // across the road
+    }
+    const mk = LANDMARKS.market; for (const dz of [-8, 8]) { hang(mk.x - 20, 4.4, mk.z + dz, mk.x, 4.4, mk.z + dz, 0.7, 0.9); hang(mk.x, 4.4, mk.z + dz, mk.x + 20, 4.4, mk.z + dz, 0.7, 0.9); } for (let i = -20; i <= 20; i += 10) hang(mk.x + i, 4.4, mk.z - 8, mk.x + i, 4.4, mk.z + 8, 0.8, 0.9); // canopy of lights over the santra market
+    for (const [list, w, d, y] of [[ORANGE_STALLS, 1.5, 0.98, 2.74], [CHAI, 1.45, 0.98, 2.48]]) for (const [x, z, a] of list) { const M = mat(x, 0, z, 0, a, 0), v = (lx, lz) => new THREE.Vector3(lx, y, lz).applyMatrix4(M); for (const s of [-1, 1]) { const p = v(-w, s * d), m = v(0, s * d), q = v(w, s * d); for (const [i, j] of [[p, m], [m, q]]) { const L = Math.hypot(j.x - i.x, j.z - i.z); const mm = mat(i.x, y, i.z, 0, Math.atan2(j.x - i.x, j.z - i.z), 0, 0.008, 0.16, L); this.f.wire.add(mm, { scale: L }); for (let t = 1; t < 6; t++) { const u = t / 6, g = u * 2 - 1; this.f.bulb.add(mat(i.x + (j.x - i.x) * u, y + 0.16 * (g * g - 1), i.z + (j.z - i.z) * u, 0, 0, 0, 0.038), { color: cols[n++ % cols.length] }); } } } }
   }
   buildMetro() {
     // elevated viaduct on pillars along Wardha Road and Kamptee Road (Orange Line feel)
@@ -624,7 +674,7 @@ export class City {
     const train = new THREE.Mesh(tb.build(), this.mat.props); train.castShadow = true; train.name = 'metroTrain'; this.group.add(train);
     this.anims.push(t => { const u = (Math.sin(t * 0.045) * 0.5 + 0.5) * (L0.L - 40) + 20; train.position.set(L0.ax + L0.dx * u + Math.cos(L0.ang) * 1.6, 12.8, L0.az + L0.dz * u - Math.sin(L0.ang) * 1.6); train.rotation.y = L0.ang; });
   }
-  update(t) { for (const f of this.anims) f(t); }
+  update(t, camera, sunDir, detail) { for (const f of this.anims) f(t); if (camera) { setView(camera, sunDir, detail); for (const k in this.f) this.f[k].update(); } }
 }
 let _horse;
 function HORSE() {

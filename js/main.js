@@ -17,9 +17,9 @@ import { FONT } from './textures.js';
 const $ = id => document.getElementById(id);
 const MOBILE = isMobileUA(); const TOUCH = isTouchDevice();
 const QUALITY = [
-  { name: 'Low', pr: 0.75, shadow: 0, npc: 10, traffic: 6, police: 3, fog: [55, 190], far: 230 },
-  { name: 'Medium', pr: 1.0, shadow: 1, npc: 14, traffic: 9, police: 4, fog: [80, 270], far: 300 },
-  { name: 'High', pr: 1.5, shadow: 2, npc: 20, traffic: 12, police: 4, fog: [110, 350], far: 400 },
+  { name: 'Low', pr: 0.75, shadow: 0, npc: 14, lod: 0.6, traffic: 6, police: 3, fog: [55, 190], far: 230 },
+  { name: 'Medium', pr: 1.0, shadow: 1, npc: 20, lod: 0.75, traffic: 9, police: 4, fog: [80, 270], far: 300 },
+  { name: 'High', pr: 1.5, shadow: 2, npc: 32, lod: 1, traffic: 12, police: 4, fog: [110, 350], far: 400 },
 ];
 const HEAT = [0, 30, 120, 260, 450, 700];
 const SPAWN = { x: -8.2, z: -26, h: -Math.PI / 2 - 0.35 }; // beside the Zero Mile Stone on Kingsway, Sitabuldi side
@@ -77,7 +77,7 @@ class Game {
     for (const [x, z] of TRAFFIC_COPS) fix.push(['traffic', x, z, Math.atan2(-x, -z)]);
     for (const [x, z, a] of CHAI) fix.push(['chai', x - Math.sin(a) * 1.3, z - Math.cos(a) * 1.3, a]);
     for (const [x, z, a] of ORANGE_STALLS) fix.push(['santra', x - Math.sin(a) * 1.3, z - Math.cos(a) * 1.3, a]);
-    this.peds = new Pedestrians(this.scene, this.col, 22, fix);
+    this.peds = new Pedestrians(this.scene, this.col, 34, fix);
     this.traffic = new Traffic(this.scene, this.col);
     // parked rides near spawn
     this.parked = [];
@@ -207,7 +207,7 @@ class Game {
     else if (this.state === 'results') { this.endT = (this.endT || 0) + dt; this.updateWorldIdle(dt); }
     else if (this.state === 'title' || this.state === 'paused') { if (this.state === 'title') this.titleCam(dt); }
     const t1 = performance.now(); this.updMs = damp(this.updMs || 0, t1 - t0, 5, dt);
-    if (this.city) this.city.update(this.time);
+    if (this.city) this.city.update(this.time, this.camera, this.sunDir, QUALITY[this.q].lod);
     this.sky.position.copy(this.camera.position); this.clouds.position.set(this.camera.position.x, 0, this.camera.position.z);
     const t2 = performance.now(); this.renderer.render(this.scene, this.camera); this.renMs = damp(this.renMs || 0, performance.now() - t2, 5, dt);
     const ms = performance.now() - t0; this.frameMs.push(raw * 1000); if (this.frameMs.length > 240) this.frameMs.shift(); this.cpuMs = damp(this.cpuMs || ms, ms, 5, dt);

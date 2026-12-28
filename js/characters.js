@@ -1,5 +1,6 @@
 // Procedural rounded characters: a joint rig shared by the two heroes and by instanced pedestrians.
 import * as THREE from 'three';
+import { view, onScreen } from './instancing.js';
 import { mat, taperTube, ribbon, damp, clamp, TAU, rng, Batch, bake, merge } from './util.js';
 
 // ---------- rig ----------
@@ -349,6 +350,7 @@ export class NPCRenderer {
     const M = new THREE.Matrix4(); const zero = new THREE.Matrix4().makeScale(0, 0, 0); let n = 0;
     for (const p of npcs) {
       if (!p.active || !p.visible) continue;
+      if (view.ready && !onScreen(p.x, p.y + 0.9, p.z, 2.5, 1)) continue; // off-screen people cost nothing to draw
       p.rig.root.updateMatrixWorld(true);
       for (const name in this.meshes) {
         const { im, joint, slot } = this.meshes[name];

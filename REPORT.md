@@ -2,7 +2,7 @@
 
 One technique is added at a time. The next one starts only after Cyfer approves the screenshot.
 
-## Step 1: high-poly mesh (built, waiting for approval)
+## Step 1: high-poly mesh (approved 28 Dec 2026)
 
 **Changed**
 - Car, police jeep, auto-rickshaw and bike rebuilt as smooth lofted bodies (`js/shapes.js`, `js/vehicles.js`), with real window pillars, seats, steering wheel, mirrors and lamps.
@@ -11,7 +11,7 @@ One technique is added at a time. The next one starts only after Cyfer approves 
 - Rounded street lamp heads.
 - Vehicles further than 34 m switch to a lighter version of the same model.
 
-**Not changed yet:** trees and buildings. Trees get rounder with instancing in step 2.
+**Not changed in this step:** trees and buildings.
 
 | Triangles | Before | After, near | After, far |
 |---|---|---|---|
@@ -33,3 +33,29 @@ These FPS numbers only compare before with after. They do not predict FPS on a p
 **Tests:** 20 automated drives of 45 game-seconds each, every one riding car, auto and bike, with a police chase triggered: 0 errors, 0 broken positions. These ran without drawing. Pictures were checked separately.
 
 **Not tested:** real iPhone or PC FPS, touch on a real phone, full 3-minute rounds. This game has no online host/join, so there was no 4-player test.
+
+## Step 2: GPU instancing (built, waiting for approval)
+
+**Changed**
+- New `js/instancing.js`: one model is drawn many times in a single call. Only items on screen (or whose shadow is) are drawn, with a lighter model for distance.
+- Instanced now: 479 trees, 226 street lamps, 15 santra stalls, 4 chai stalls, 1,994 new string-light bulbs on 153 wires. People were already instanced; those off screen are now skipped.
+- Trees rebuilt: rounder leaf clumps, trunks with roots and branches. Street lamps have a curved neck.
+- String lights in Sitabuldi, Zero Mile, Sadar, Dharampeth and Santra Market, and on every stall. Six thin poles added in Santra Market to hold them.
+- More people on the street: phone 14 to 20, PC 20 to 32.
+
+Trees, lamps and stalls stay where they were; the collision map is identical before and after.
+
+**Benchmark** (average of 4 places: Zero Mile, Wardha Road, Santra Market, Civil Lines; 1280x720, software rendering on a cloud CPU with no graphics card)
+
+| Quality | FPS before / after | Frame ms before / after | Triangles before / after | Draw calls before / after |
+|---|---|---|---|---|
+| Medium (phone) | 4.9 / 5.1 | 203 / 196 | 408k / 251k | 122 / 129 |
+| High (PC) | 3.8 / 3.9 | 267 / 255 | 450k / 298k | 130 / 129 |
+
+"Before" is step 1. These FPS numbers only compare before with after. They do not predict FPS on a phone or PC. One run of each build, so small FPS differences can be noise.
+
+**Tests:** the same 20 automated drives as step 1 (45 game-seconds each, without drawing): 0 errors, 0 broken positions.
+
+**Not tested:** real iPhone or PC FPS, touch on a real phone, full 3-minute rounds.
+
+**Still to come:** the bulbs are plain bright colours. They start to glow in step 11 (bloom).
