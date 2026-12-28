@@ -50,6 +50,7 @@ button{font:inherit;cursor:pointer;border:0;touch-action:manipulation}
 #pause h2{margin:0 0 6px;font-size:38px}
 .opt{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center}
 .opt button{background:rgba(255,255,255,.15);color:#fff;border-radius:12px;padding:6px 14px;min-height:44px;font-weight:700}
+.opt span{color:#fff;font-weight:700;text-shadow:0 1px 3px rgba(0,0,0,.6)}
 .opt button.on{background:var(--or);}
 .help{font-size:14px;max-width:560px;opacity:.9;line-height:1.45}
 /* ---------- HUD ---------- */
@@ -144,7 +145,7 @@ body.touch #feed{right:auto;left:max(12px,env(safe-area-inset-left));top:calc(va
 <section id="title" class="screen">
   <svg class="orangeArt" viewBox="0 0 200 200" aria-hidden="true"><defs><radialGradient id="og" cx="38%" cy="35%" r="70%"><stop offset="0" stop-color="#ffd08a"/><stop offset=".45" stop-color="#ff9a2e"/><stop offset="1" stop-color="#e0560f"/></radialGradient></defs><circle cx="100" cy="112" r="74" fill="url(#og)"/><circle cx="72" cy="86" r="16" fill="#fff" opacity=".35"/><path d="M100 40c-2-14 4-24 14-30" stroke="#5a3a1a" stroke-width="7" fill="none" stroke-linecap="round"/><path d="M106 34c20-20 52-14 62-6-16 18-44 22-62 6z" fill="#3f8f3f"/><path d="M106 34c18-6 36-8 56-6" stroke="#2c6b2c" stroke-width="3" fill="none"/></svg>
   <h1>Orange City<span>Rush · Nagpur</span></h1>
-  <p>Three minutes of golden-hour hungama: ride under the metro on Wardha Road, stun the Sitabuldi crowds with a foam blaster, grab santre and chai, and shake off the toy police.</p>
+  <p>Three minutes of monsoon hungama: ride under the metro on Wardha Road, stun the Sitabuldi crowds with a foam blaster, grab santre and chai, and shake off the toy police.</p>
   <button class="big" id="playBtn">Play</button>
   <div class="small" id="ctrlHint">Laptop: WASD, Shift, Space, mouse, R, E · Phone: joystick and buttons</div>
 </section>
@@ -155,6 +156,7 @@ body.touch #feed{right:auto;left:max(12px,env(safe-area-inset-left));top:calc(va
     <button class="card on" id="c0"><b>Prince · The Hero</b><small>Gold-rimmed glasses, big moustache smile, olive zip-up jacket and white sneakers.</small></button>
     <button class="card" id="c1"><b>Princess · The Heroine</b><small>Long wavy hair, round glasses, bindi, nose ring and silver jhumke, white kurti with a red dupatta. Santra stalls heal her double.</small></button>
   </div>
+  <div class="opt skyOpt"><span>Sky</span><button data-sky="evening">Monsoon evening</button><button data-sky="night">Moonlit night</button></div>
   <div class="selRow"><button class="ghost" id="backBtn">Back</button><button class="big" id="startBtn">Start at Zero Mile</button></div>
 </section>
 
@@ -170,6 +172,7 @@ body.touch #feed{right:auto;left:max(12px,env(safe-area-inset-left));top:calc(va
 <section id="pause" class="screen hide">
   <h2>Paused</h2>
   <div class="opt" id="qOpt"><span>Quality</span><button data-q="auto">Auto</button><button data-q="0">Low</button><button data-q="1">Medium</button><button data-q="2">High</button></div>
+  <div class="opt skyOpt"><span>Sky</span><button data-sky="evening">Monsoon evening</button><button data-sky="night">Moonlit night</button></div>
   <div class="opt"><span>Sound</span><button id="sndBtn">On</button><span>FPS</span><button id="fpsBtn">Off</button></div>
   <div class="help" id="helpTxt"></div>
   <div class="selRow"><button class="ghost" id="quitBtn">Quit run</button><button class="big" id="resumeBtn">Resume</button></div>

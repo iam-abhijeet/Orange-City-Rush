@@ -20,7 +20,7 @@ export function onScreen(x, y, z, r, h = 0) {
 export class Field {
   // levels: [{ to: metres, meshes: [{ geo, material, shadow, tint, variant }] }], nearest first; variant limits a mesh to items with that number
   constructor(parent, name, levels, { radius, height = 0, receive = true }) {
-    Object.assign(this, { parent, name, levels, radius, height, receive }); this.items = []; this.on = true;
+    Object.assign(this, { parent, name, levels, radius, height, receive }); this.items = []; this.on = true; this.built = false;
   }
   add(matrix, { color = null, variant = 0, scale = 1, lift = 0 } = {}) { const e = matrix.elements; this.items.push({ m: Float32Array.from(e), x: e[12], y: e[13] + lift, z: e[14], r: this.radius * scale, h: this.height * scale, color, variant, lod: -1 }); }
   build() {
@@ -29,11 +29,11 @@ export class Field {
       const im = p.im = new THREE.InstancedMesh(p.geo, p.material, Math.max(1, n)); im.name = 'inst_' + this.name; im.count = 0; im.visible = false; im.frustumCulled = false; im.matrixAutoUpdate = false; im.castShadow = !!p.shadow; im.receiveShadow = this.receive;
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); if (p.tint) { im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, n) * 3), 3); im.instanceColor.setUsage(THREE.DynamicDrawUsage); } this.parent.add(im);
     }
-    this.stamp = -1; return this;
+    this.stamp = -1; this.built = true; return this;
   }
   setShadows(on) { for (const L of this.levels) for (const p of L.meshes) p.im.castShadow = on && !!p.shadow; }
   update() {
-    if (!view.ready || this.stamp === stamp) return; this.stamp = stamp; const n = this.levels.length;
+    if (!this.built || !view.ready || this.stamp === stamp) return; this.stamp = stamp; const n = this.levels.length;
     for (const L of this.levels) for (const p of L.meshes) p.im.count = 0;
     for (const o of this.items) {
       const d = Math.hypot(o.x - view.eye.x, o.y - view.eye.y, o.z - view.eye.z); let l = 0; while (l < n && d > this.levels[l].to * view.detail * (o.lod >= 0 && o.lod <= l ? 1.08 : 1)) l++; // 8% overlap stops flicker at the border

@@ -240,9 +240,9 @@ export function waterMaterial(params) {
   m.onBeforeCompile = sh => {
     sh.uniforms.slopeTex = { value: waveMap() }; sh.uniforms.time = m.time;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vGround;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = (modelMatrix * vec4(position, 1.0)).xz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D slopeTex; uniform float time; varying vec2 vGround;').replace('#include <map_fragment>', `
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D slopeTex; uniform float time, night; varying vec2 vGround;').replace('#include <map_fragment>', `
       vec2 tilt = (texture2D(slopeTex, vGround / 9.0 + vec2(time * 0.02, time * 0.013)).rg + texture2D(slopeTex, vGround.yx / 14.0 - vec2(time * 0.012, time * 0.018)).rg - 1.004) * 0.35;
-      float shineRough = 0.1, shineF0 = 0.05, shineLine = 0.0;`).replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(-tilt.x, 1.0, -tilt.y, 0.0)).xyz);'); addGloss(sh);
+      float shineRough = 0.1, shineF0 = 0.05, shineLine = 0.0; diffuseColor.rgb *= mix(1.0, 0.3, night); // deep water goes dark at night`).replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(-tilt.x, 1.0, -tilt.y, 0.0)).xyz);'); addGloss(sh);
   };
   m.customProgramCacheKey = () => 'water'; return m;
 }

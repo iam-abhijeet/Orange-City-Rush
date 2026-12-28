@@ -215,3 +215,34 @@ The heaviest case is a view filled with road: 220 to 283 ms on Medium, 300 to 34
 **Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions. Collision map identical.
 
 **Not tested:** real iPhone or PC FPS and memory, touch on a real phone, full 3-minute rounds.
+
+## Step 9: HDRI sky (built, waiting for approval)
+
+**Changed**
+- Two skies: **Monsoon evening** (rain clouds with a sunset behind them, the default) and **Moonlit night** (moon, stars, thin clouds). They replace the plain orange sky and the round clay clouds.
+- Each sky is a high dynamic range panorama painted by the graphics card at load (`js/sky.js`). Phones get 1024x512, PCs 2048x1024. It is made in code, not a photo.
+- Water, glass, paint and chrome now mirror the clouds of this panorama. The colour of the soft light comes from its average. Sunlight, moonlight and haze change with it.
+- New "Sky" buttons on the rider screen and in the pause menu. The game remembers the choice.
+
+**Fixed on the way**
+- On Medium and Low quality (what phones use) a big flat disc with a jagged edge covered the middle of the sky, because the sky was further away than the view distance. This was there before the graphics upgrade. The sky is now always drawn at the far edge.
+- While the city was loading, the game loop threw an error on every frame. This came in with step 2 and is on the live site until this step is pushed. The game started normally afterwards.
+- The two riders on the choosing screen stood 16 cm deep in the footpath.
+
+**Not changed**
+- Windows, street lamps and headlights do not glow at night yet. That is step 11 and 12.
+- No rain yet. That is step 14.
+- The clouds do not move.
+
+**Benchmark** (average of the same 4 places; 1280x720, software rendering on a cloud CPU with no graphics card)
+
+| Quality | FPS before / evening / night | Frame ms before / evening / night | Triangles | Draw calls |
+|---|---|---|---|---|
+| Medium (phone) | 3.9 / 3.6 / 3.7 | 255 / 274 / 272 | 253k / 252k / 253k | 133 / 120 / 119 |
+| High (PC) | 3.2 / 3.1 / 3.1 | 312 / 326 / 322 | 301k / 299k / 300k | 133 / 120 / 120 |
+
+"Before" is step 8, measured in the same session. Part of the extra cost on Medium is that the whole sky is now drawn, not only its rim. The panorama takes about 5 MB (phone) or 21 MB (PC) of texture memory (estimate). These numbers do not predict FPS on a phone or PC.
+
+**Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions. Collision map identical. Sky buttons clicked on a phone-size and a PC-size screen: the sky changed, the choice survived a reload, and switching six times did not add textures. Loading with the real game loop running: 0 errors.
+
+**Not tested:** real iPhone or PC FPS and memory, how the skies look on a real iPhone, touch on a real phone, full 3-minute rounds.

@@ -9,7 +9,7 @@ import { Effects, Pickups } from './effects.js';
 import { HUD } from './hud.js';
 import { Input } from './input.js';
 import { Sfx } from './audio.js';
-import { SKY } from './gloss.js';
+import { SkyDome, MOODS, SKY } from './sky.js';
 import { MovingContacts } from './contact.js';
 import { onScreen } from './instancing.js';
 import { LANDMARKS, ORANGE_STALLS, LAKE, AREAS, CHAI, TRAFFIC_COPS, areaAt } from './map.js';
@@ -36,8 +36,8 @@ class Game {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(60, 1, 0.25, 400);
     this.input = new Input(this.canvas); this.sfx = new Sfx();
-    this.qAuto = true; this.q = MOBILE ? 1 : 2; this.fpsWin = []; this.lowCount = 0; this.showFps = false;
-    try { const s = JSON.parse(localStorage.getItem('ocr_settings') || '{}'); if (s.q !== undefined && s.q !== 'auto') { this.qAuto = false; this.q = s.q; } if (s.snd === false) this.sfx.setOn(false); if (s.fps) this.showFps = true; } catch (e) { }
+    this.qAuto = true; this.q = MOBILE ? 1 : 2; this.fpsWin = []; this.lowCount = 0; this.showFps = false; this.mood = 'evening';
+    try { const s = JSON.parse(localStorage.getItem('ocr_settings') || '{}'); if (s.q !== undefined && s.q !== 'auto') { this.qAuto = false; this.q = s.q; } if (s.snd === false) this.sfx.setOn(false); if (s.fps) this.showFps = true; if (MOODS[s.sky]) this.mood = s.sky; } catch (e) { }
     this.state = 'title'; this.time = 0; this.char = 0; this.frameMs = []; this.forced = null;
     this.setupScene(); this.bindUI(); this.resize(); addEventListener('resize', () => this.resize()); addEventListener('orientationchange', () => setTimeout(() => this.resize(), 200));
     document.addEventListener('visibilitychange', () => { if (document.hidden && this.state === 'play') this.pause(true); });
@@ -45,26 +45,22 @@ class Game {
     this.last = performance.now(); requestAnimationFrame(t => this.frame(t));
   }
   // ---------------- scene ----------------
+  setMood(key) { // sky, sunlight or moonlight, soft light and haze all change together
+    const M = MOODS[key] || MOODS.evening; this.mood = MOODS[key] ? key : 'evening'; const soft = this.skyDome.use(this.mood);
+    this.horizon.copy(M.fog); this.scene.fog.color.copy(M.fog); this.sun.color.copy(M.light); this.sun.intensity = M.power;
+    this.hemi.color.setRGB(1, 1, 1).lerp(soft, M.softMix); if (M.night) this.hemi.color.multiply(M.fallback).multiplyScalar(1.4); this.hemi.groundColor.copy(M.ground); this.hemi.intensity = M.soft;
+    if (this.player) this.placeSun(this.player.x, this.player.z);
+    for (const b of document.querySelectorAll('.skyOpt button')) b.classList.toggle('on', b.dataset.sky === this.mood);
+  }
   setupScene() {
     const s = this.scene;
-    this.horizon = SKY.hor.value;
+    this.horizon = new THREE.Color();
     s.fog = new THREE.Fog(this.horizon, 110, 350); s.background = this.horizon;
     this.hemi = new THREE.HemisphereLight(0xffe0bd, 0x6f6a55, 1.35); s.add(this.hemi);
     this.sun = new THREE.DirectionalLight(0xffc58a, 2.7); this.sun.castShadow = true; s.add(this.sun); s.add(this.sun.target);
     const sc = this.sun.shadow.camera; sc.left = -45; sc.right = 45; sc.top = 45; sc.bottom = -45; sc.near = 1; sc.far = 260; this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 0.05;
     this.sunDir = SKY.sun.value;
-    // gradient sky dome with sun
-    const sky = new THREE.Mesh(new THREE.SphereGeometry(380, 32, 16), new THREE.ShaderMaterial({
-      side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: SKY,
-      vertexShader: 'varying vec3 vp; void main(){ vp = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-      fragmentShader: 'uniform vec3 top, mid, hor, sun; varying vec3 vp; void main(){ float h = vp.y; vec3 c = mix(hor, mid, smoothstep(0.0, 0.18, h)); c = mix(c, top, smoothstep(0.18, 0.7, h)); float sd = max(dot(vp, sun), 0.0); c += vec3(1.0,0.8,0.5) * (pow(sd, 300.0) * 1.4 + pow(sd, 8.0) * 0.35); gl_FragColor = vec4(c, 1.0);\n#include <colorspace_fragment>\n}'
-    }));
-    sky.renderOrder = 5; sky.frustumCulled = false; this.sky = sky; s.add(sky);
-    // soft clouds
-    const cg = []; const R = rng(4); const cl = new THREE.Group();
-    for (let i = 0; i < 14; i++) { const a = R() * Math.PI * 2, r = 220 + R() * 80; const c = new THREE.Group(); for (let k = 0; k < 4; k++) { const m = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 2), new THREE.MeshBasicMaterial({ color: R() < 0.5 ? 0xffc2a8 : 0xffd6b8, fog: false })); m.position.set(k * 9 - 13 + R() * 4, R() * 3, R() * 6); m.scale.set(10 + R() * 6, 4 + R() * 3, 8 + R() * 4); c.add(m); } c.position.set(Math.cos(a) * r, 45 + R() * 45, Math.sin(a) * r); cl.add(c); }
-    this.clouds = cl; s.add(cl);
+    this.skyDome = new SkyDome(this.renderer, s, MOBILE ? 1024 : 2048); this.sky = this.skyDome.mesh; this.setMood(this.mood);
     this.wheels = new Wheels(s, 150); this.effects = new Effects(s); this.contacts = new MovingContacts(s);
     // blob shadow for low quality
     const blobTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(0,0,0,.45)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
@@ -107,12 +103,13 @@ class Game {
     $('resumeBtn').onclick = () => this.pause(false);
     $('quitBtn').onclick = () => { this.pause(false); this.endRun('quit'); };
     for (const b of $('qOpt').querySelectorAll('button')) b.onclick = () => { const v = b.dataset.q; if (v === 'auto') { this.qAuto = true; } else { this.qAuto = false; this.q = +v; this.applyQuality(); } this.saveSettings(); this.refreshPause(); };
+    for (const b of document.querySelectorAll('.skyOpt button')) b.onclick = () => { this.setMood(b.dataset.sky); this.saveSettings(); };
     $('sndBtn').onclick = () => { this.sfx.setOn(!this.sfx.on); this.saveSettings(); this.refreshPause(); };
     $('fpsBtn').onclick = () => { this.showFps = !this.showFps; this.saveSettings(); this.refreshPause(); };
     $('ctrlHint').textContent = TOUCH && MOBILE ? '3-minute score attack · left thumb moves, right thumb looks · big buttons for everything' : '3-minute score attack · WASD move · Shift sprint/nitro · Space jump/drift · mouse look · right-click aim · click fire · R reload · E enter · H horn';
     $('helpTxt').innerHTML = TOUCH && MOBILE ? '3 minutes to score as much as you can. On foot: left-side joystick to walk, right side drag to look. FIRE shoots (it locks on when you are not aiming), AIM toggles over-the-shoulder view, E enters or leaves rides and buys chai or a santra at stalls. While driving the joystick is replaced by left and right steering buttons, plus GAS, BRAKE (reverse), DRIFT (wheelie on a bike), NITRO and HORN. Getting busted costs 20% of your score and sends you back to Zero Mile. The garage in Dharampeth repairs and repaints your ride.' : '3 minutes to score as much as you can. WASD or arrows to move, Shift to sprint (nitro in a vehicle), Space to jump (handbrake drift, or wheelie on a bike). Drag with the mouse to look and scroll to zoom. Hold right mouse to aim and left-click to fire; a quick left-click fires from the hip with lock-on. R reloads, E enters or exits rides and buys chai or a santra at stalls, H honks, Esc pauses. Getting busted costs 20% of your score and sends you back to Zero Mile. The garage in Dharampeth repairs and repaints your ride.';
   }
-  saveSettings() { try { localStorage.setItem('ocr_settings', JSON.stringify({ q: this.qAuto ? 'auto' : this.q, snd: this.sfx.on, fps: this.showFps })); } catch (e) { } }
+  saveSettings() { try { localStorage.setItem('ocr_settings', JSON.stringify({ q: this.qAuto ? 'auto' : this.q, snd: this.sfx.on, fps: this.showFps, sky: this.mood })); } catch (e) { } }
   refreshPause() {
     for (const b of $('qOpt').querySelectorAll('button')) b.classList.toggle('on', this.qAuto ? b.dataset.q === 'auto' : +b.dataset.q === this.q && b.dataset.q !== 'auto');
     $('sndBtn').textContent = this.sfx.on ? 'On' : 'Off'; $('fpsBtn').textContent = this.showFps ? 'On' : 'Off'; $('fps').classList.toggle('hide', !this.showFps);
@@ -124,7 +121,7 @@ class Game {
   enterSelect() {
     this.state = 'select'; this.hud.show(false); $('touch').classList.add('hide'); $('select').classList.remove('hide');
     this.cleanupRun();
-    for (let i = 0; i < 2; i++) { const r = this.rigs[i]; this.scene.add(r.root); r.root.visible = true; r.root.position.set(SPAWN.x - 0.6 + i * 1.2, 0, SPAWN.z - 4); r.root.rotation.set(0, 0, 0); r.blaster.visible = false; }
+    for (let i = 0; i < 2; i++) { const r = this.rigs[i]; this.scene.add(r.root); r.root.visible = true; r.root.position.set(SPAWN.x - 0.6 + i * 1.2, this.city.groundAt(SPAWN.x - 0.6 + i * 1.2, SPAWN.z - 4), SPAWN.z - 4); r.root.rotation.set(0, 0, 0); r.blaster.visible = false; }
     this.selT = 0; this.pick(this.char);
   }
   pick(i) { this.char = i; $('c0').classList.toggle('on', i === 0); $('c1').classList.toggle('on', i === 1); this.sfx.click(); }
@@ -211,8 +208,8 @@ class Game {
     else if (this.state === 'title' || this.state === 'paused') { if (this.state === 'title') this.titleCam(dt); }
     const t1 = performance.now(); this.updMs = damp(this.updMs || 0, t1 - t0, 5, dt);
     if (this.city) this.city.update(this.time, this.camera, this.sunDir, QUALITY[this.q].lod);
-    this.sky.position.copy(this.camera.position); this.clouds.position.set(this.camera.position.x, 0, this.camera.position.z);
-    if (this.city) this.updateContacts();
+    this.sky.position.copy(this.camera.position);
+    if (this.city && this.peds) this.updateContacts();
     const t2 = performance.now(); this.renderer.render(this.scene, this.camera); this.renMs = damp(this.renMs || 0, performance.now() - t2, 5, dt);
     const ms = performance.now() - t0; this.frameMs.push(raw * 1000); if (this.frameMs.length > 240) this.frameMs.shift(); this.cpuMs = damp(this.cpuMs || ms, ms, 5, dt);
     if (this.showFps && this.state === 'play') { this.fpsT = (this.fpsT || 0) + dt; if (this.fpsT > 0.5) { this.fpsT = 0; const a = this.frameMs.slice(-60); const f = 1000 / (a.reduce((x, y) => x + y, 0) / a.length); $('fps').textContent = `${f.toFixed(0)} fps · ${this.renderer.info.render.calls} draws · ${QUALITY[this.q].name}`; } }
@@ -223,7 +220,7 @@ class Game {
     const C = this.contacts, eye = this.camera.position; C.begin();
     for (const v of this.allVehicles()) { if (!v.group.visible) continue; const d = Math.hypot(v.pos.x - eye.x, v.pos.z - eye.z); if (d < 95 && onScreen(v.pos.x, 0.5, v.pos.z, 3.2)) C.vehicle(v, d < 22); }
     for (const n of this.peds.all()) if (n.active && n.visible && Math.hypot(n.x - eye.x, n.z - eye.z) < 60 && onScreen(n.x, 0.3, n.z, 0.8)) C.person(n.x, Math.max(0.05, n.lift || 0) + 0.035, n.z, n.y, n.heading);
-    if (this.state === 'select') for (const r of this.rigs) C.person(r.root.position.x, 0.075, r.root.position.z, 0, 0);
+    if (this.state === 'select') for (const r of this.rigs) C.person(r.root.position.x, Math.max(0.05, r.root.position.y) + 0.035, r.root.position.z, 0, 0);
     else if (this.player && !this.player.vehicle) { const p = this.player; C.person(p.x, Math.max(0.05, p.lift || 0) + 0.035, p.z, p.y, p.heading); }
     C.end();
   }
