@@ -302,7 +302,7 @@ Triangles and draw calls of the main picture are the same. The new shadow caster
 
 **Not tested:** real iPhone or PC FPS and memory, high dynamic range drawing on a real iPhone (if the phone does not support it, the game draws without glow), touch on a real phone, full 3-minute rounds.
 
-## Step 12: volumetric headlight beams (built, waiting for approval)
+## Step 12: volumetric headlight beams (approved)
 
 **Changed**
 - Every vehicle with a driver has visible light beams in the damp air (`js/beams.js`): two for cars and police, one for autos and bikes. They reach 19 m, are thick near the lamp and thin at the edge, with slowly drifting mist inside.
