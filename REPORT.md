@@ -162,3 +162,30 @@ The heaviest case is a view filled with road: 220 to 283 ms on Medium, 300 to 34
 **Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions.
 
 **Not tested:** real iPhone or PC FPS and memory, touch on a real phone, full 3-minute rounds.
+
+## Step 7: PBR materials (built, waiting for approval)
+
+**Changed**
+- Every part of a vehicle now carries its own roughness, metal and clear-coat values (`pbrMaterial` and `setSurfaces` in `js/gloss.js`, the parts table `MADE_OF` in `js/vehicles.js`).
+- Paint has a hard, clear coat with a sharp sky reflection and a soft glow facing the sun.
+- Bumpers on the car and the police jeep, and the jeep's bull bar, are now chrome. Before, they were body colour or black plastic.
+- Rims are alloy, engine parts are cast metal, lamps look like glass. Tyres, seats and black plastic stay matt.
+- The road stays rough, from step 6.
+
+**Not changed**
+- This is a light PBR shader written for this game, not three.js's own PBR material, which costs more on phones.
+- Chrome reflects a sky formula and a dark band for houses, not the real buildings around it.
+- Street furniture, stalls and signs do not have PBR materials yet.
+
+**Benchmark** (average of the same 4 places; 1280x720, software rendering on a cloud CPU with no graphics card)
+
+| Quality | FPS before / after | Frame ms before / after | Triangles | Draw calls |
+|---|---|---|---|---|
+| Medium (phone) | 4.0 / 3.9 | 253 / 255 | 253k, same | 131, same |
+| High (PC) | 3.2 / 3.2 | 309 / 310 | 301k, same | 131, same |
+
+"Before" is step 6, measured next to step 7. This is the second of two runs. In the first, one of the eight views after the change (phone, road) read 365 ms against 319 ms; it did not repeat. A view filled with many vehicles was not measured. These numbers do not predict FPS on a phone or PC.
+
+**Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions. Collision map identical.
+
+**Not tested:** real iPhone or PC FPS and memory, touch on a real phone, full 3-minute rounds.

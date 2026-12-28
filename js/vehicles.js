@@ -3,11 +3,18 @@ import * as THREE from 'three';
 import { mat, Batch, clamp, damp, wrapAngle, TAU } from './util.js';
 import { Hull, Dome, keys, pebble, tube, guard, pin, plate, gridGeo } from './shapes.js';
 import { textPlate } from './textures.js';
-import { glossMaterial } from './gloss.js';
+import { glossMaterial, pbrMaterial, setSurfaces } from './gloss.js';
 
 export const PAINTS = ['#f4f4f2', '#c7ccd1', '#c0392b', '#2c5fa8', '#3d4247', '#e67e22', '#1f8a70', '#f1c40f', '#7d3c98', '#8b5a2b'];
 const LOD_FAR = 34, LOD_BACK = 30; // metres; the gap stops models flickering between the two versions
 const DARK = '#24272c', CHROME = '#d9dde2', LAMP = '#fff7d6', RED = '#d8262f', AMBER = '#ff9d2e', GAP = '#15171a';
+// what each colour on a model is made of: [roughness, metal, clear coat]
+const LACQUER = [0.4, 0, 1], LENS = [0.12, 0, 1], POLISHED = [0.07, 1, 0], ALLOY = [0.24, 1, 0], CAST = [0.45, 1, 0], PLASTIC = [0.55, 0, 0], RUBBER = [0.96, 0, 0];
+const MADE_OF = {
+  '#ff00ff': LACQUER, '#f6f6f4': LACQUER, '#1d4fbf': LACQUER, '#e23b3b': LACQUER, '#f2c318': LACQUER, '#2e7d32': LACQUER,
+  [LAMP]: LENS, [RED]: LENS, [AMBER]: LENS, '#9fb6c2': LENS, [CHROME]: POLISHED, '#cfd4d9': POLISHED, '#d4a537': [0.2, 1, 0],
+  '#c9ced4': ALLOY, '#dfe3e7': ALLOY, '#aeb5bc': ALLOY, '#8d949b': CAST, '#7a8087': CAST, '#5c6168': CAST, [DARK]: PLASTIC, [GAP]: RUBBER, '#202226': RUBBER, '#3a3e44': RUBBER,
+};
 const V2 = (x, y) => new THREE.Vector2(x, y);
 
 // ---------- shared wheel instancing: one near and one far model for every vehicle ----------
@@ -28,12 +35,11 @@ function wheelGeo(near) {
     b.add(sp, r, '#dfe3e7'); if (near) b.add(new THREE.SphereGeometry(0.022, 6, 4), mat(0.232, Math.cos((i + 0.5) * TAU / 5) * 0.115, Math.sin((i + 0.5) * TAU / 5) * 0.115), '#6b7178');
   }
   b.add(new THREE.SphereGeometry(1, near ? 16 : 8, near ? 8 : 4), mat(0.2, 0, 0, 0, 0, 0, 0.055, 0.16, 0.16), '#aeb5bc'); // hub cap
-  const g = b.build(), c = g.attributes.color, q = new Float32Array(c.count); for (let i = 0; i < c.count; i++) q[i] = c.getX(i) < 0.1 ? 0.96 : 0.24; // rubber is matt, alloy shines
-  g.setAttribute('rough', new THREE.BufferAttribute(q, 1)); return g;
+  return setSurfaces(b.build(), MADE_OF);
 }
 export class Wheels {
   constructor(scene, max = 140) {
-    const m = glossMaterial({ vertexColors: true }, { perVertex: true, f0: 0.5 }); this.max = max;
+    const m = pbrMaterial({ vertexColors: true }); this.max = max;
     this.sets = [true, false].map(near => { const w = new THREE.InstancedMesh(wheelGeo(near), m, max); w.instanceMatrix.setUsage(THREE.DynamicDrawUsage); w.count = 0; w.frustumCulled = false; w.castShadow = true; scene.add(w); return w; });
   }
   setShadows(on) { for (const w of this.sets) w.castShadow = on; }
@@ -48,7 +54,7 @@ const PAINT = '#ff00ff', cache = new Map();
 const once = (k, f) => { if (!cache.has(k)) cache.set(k, f()); return cache.get(k); };
 function painted(key, build, paint) {
   return once(key + paint, () => {
-    const src = once(key, build), g = new THREE.BufferGeometry(); g.setIndex(src.index); for (const k of ['position', 'normal', 'uv']) g.setAttribute(k, src.attributes[k]);
+    const src = once(key, build), g = new THREE.BufferGeometry(); g.setIndex(src.index); for (const k of ['position', 'normal', 'uv', 'surf']) g.setAttribute(k, src.attributes[k]);
     const a = Float32Array.from(src.attributes.color.array), c = new THREE.Color(paint); for (let i = 0; i < a.length; i += 3) if (a[i] === 1 && a[i + 1] === 0 && a[i + 2] === 1) { a[i] = c.r; a[i + 1] = c.g; a[i + 2] = c.b; }
     g.setAttribute('color', new THREE.BufferAttribute(a, 3)); g.boundingSphere = src.boundingSphere; g.boundingBox = src.boundingBox; return g;
   });
@@ -84,7 +90,7 @@ function carModel(near) { // rounded hatchback
     b.add(pebble(0.2, 0.15, 0.13, 2.6, s(14, 8), s(8, 5)), mat(m * 0.99, 1.13, 0.68, 0, m * 0.2, 0), PAINT); b.add(tube([[m * 0.8, 1.06, 0.7], [m * 0.92, 1.1, 0.69]], 0.022, 3, 6), null, DARK); // mirror
   }
   // bumpers wrap the nose and tail
-  for (const [a, z] of [[0, 1], [1, -1]]) b.add(gridGeo(s(30, 12), s(8, 4), (u, v) => { const x = (u * 2 - 1) * 0.8, e = 1 - Math.pow(Math.abs(u * 2 - 1), 6); const y = 0.4 + (v - 0.5) * 0.24, zz = 1.965 - 0.16 * Math.pow(Math.abs(x) / 0.8, 3.2); return new THREE.Vector3(x, y, z * (zz + 0.06 * e * Math.pow(1 - Math.pow(Math.abs(v * 2 - 1), 3), 0.5) - 0.015)); }, new THREE.Vector3(0, 0.4, 0)), null, a ? DARK : PAINT);
+  for (const z of [1, -1]) b.add(gridGeo(s(30, 12), s(8, 4), (u, v) => { const x = (u * 2 - 1) * 0.8, e = 1 - Math.pow(Math.abs(u * 2 - 1), 6); const y = 0.4 + (v - 0.5) * 0.24, zz = 1.965 - 0.16 * Math.pow(Math.abs(x) / 0.8, 3.2); return new THREE.Vector3(x, y, z * (zz + 0.06 * e * Math.pow(1 - Math.pow(Math.abs(v * 2 - 1), 3), 0.5) - 0.015)); }, new THREE.Vector3(0, 0.4, 0)), null, CHROME);
   b.add(pebble(0.92, 0.15, 0.06, 3, s(24, 10), s(8, 5)), mat(0, 0.41, 2.0), GAP); // lower intake
   b.add(pebble(0.62, 0.11, 0.06, 2.8, s(20, 10), s(8, 5)), pin(shell, [0, 0.68, 4], [0, 0, -1]), GAP); // grille
   if (near) { b.add(tube([[-0.27, 0.68, 2.0], [0, 0.675, 2.035], [0.27, 0.68, 2.0]], 0.012, 12, 6), null, CHROME); b.add(new THREE.SphereGeometry(0.05, 14, 8), pin(shell, [0, 0.76, 4], [0, 0, -1], 1, 1, 0.4), CHROME); }
@@ -117,8 +123,8 @@ function jeepModel(near) { // toy police jeep: white with blue livery and light 
     b.add(tube([[m * 0.62, 2.16, 0.42], [m * 0.66, 2.24, 0.3], [m * 0.68, 2.24, -1.5], [m * 0.64, 2.14, -1.68]], 0.024, s(16, 8), s(8, 5)), null, DARK); // roof rails
   }
   b.add(pebble(0.7, 0.3, 0.07, 3.4, s(22, 10), s(8, 5)), pin(shell, [0, 1.03, 4], [0, 0, -1]), GAP); for (let i = -3; i <= 3; i++) b.add(new THREE.CapsuleGeometry(0.018, 0.2, 3, s(8, 5)), mat(i * 0.09, 1.03, 2.17), CHROME); // grille
-  for (const z of [1, -1]) b.add(tube([[-0.95, 0.6, z * 1.96], [-0.8, 0.59, z * 2.16], [0, 0.585, z * 2.22], [0.8, 0.59, z * 2.16], [0.95, 0.6, z * 1.96]], 0.1, s(28, 12), s(12, 6)), null, DARK); // bumpers
-  b.add(tube([[-0.42, 0.62, 2.28], [-0.4, 0.92, 2.32], [-0.28, 1.0, 2.33], [0.28, 1.0, 2.33], [0.4, 0.92, 2.32], [0.42, 0.62, 2.28]], 0.03, s(28, 12), s(8, 5)), null, DARK); // bull bar
+  for (const z of [1, -1]) b.add(tube([[-0.95, 0.6, z * 1.96], [-0.8, 0.59, z * 2.16], [0, 0.585, z * 2.22], [0.8, 0.59, z * 2.16], [0.95, 0.6, z * 1.96]], 0.1, s(28, 12), s(12, 6)), null, CHROME); // bumpers
+  b.add(tube([[-0.42, 0.62, 2.28], [-0.4, 0.92, 2.32], [-0.28, 1.0, 2.33], [0.28, 1.0, 2.33], [0.4, 0.92, 2.32], [0.42, 0.62, 2.28]], 0.03, s(28, 12), s(8, 5)), null, CHROME); // bull bar
   b.add(new THREE.TorusGeometry(0.3, 0.12, s(14, 7), s(30, 14)), mat(0, 1.14, -2.22), '#202226'); b.add(new THREE.SphereGeometry(1, s(20, 10), s(10, 5)), mat(0, 1.14, -2.24, 0, 0, 0, 0.23, 0.23, 0.08), W); // spare wheel
   b.add(plate(0.5, 0.13), mat(0, 0.6, 2.33), '#ffffff'); b.add(plate(0.5, 0.13), mat(0, 0.6, -2.33), '#ffffff');
   b.add(pebble(1.26, 0.09, 0.36, 3.4, s(24, 10), s(8, 4)), mat(0, 2.2, -0.2), DARK); // light bar base
@@ -188,7 +194,7 @@ function bikeModel(near) { // naked sport bike
   return b.build();
 }
 const MODEL = { car: carModel, police: jeepModel, auto: autoModel, bike: bikeModel };
-function bodyGeo(type, paint, near) { const k = type + (near ? '#n' : '#f'); const f = () => MODEL[type](near); return type === 'car' || type === 'bike' ? painted(k, f, paint) : once(k, f); }
+function bodyGeo(type, paint, near) { const k = type + (near ? '#n' : '#f'); const f = () => setSurfaces(MODEL[type](near), MADE_OF); return type === 'car' || type === 'bike' ? painted(k, f, paint) : once(k, f); }
 function glassGeo(type, near) {
   return once('glass' + type + near, () => { const s = segs(near); if (type === 'auto') return AUTO.dome.patch(-0.128, 0.128, 0.2, AUTO_V + 0.01, s(20, 8), s(8, 4)); return (type === 'police' ? JEEP : CAR).dome.patch(0, 1, 0, ROOF_V + 0.02, s(48, 22), s(10, 4)); });
 }
@@ -196,12 +202,12 @@ function glassGeo(type, near) {
 let bodyMat, glassMat, lightMats, policeText;
 // toy driver (and a second officer in the police jeep)
 function dummyGeo(type) {
-  return once('dummy' + type, () => { const b = new Batch(), jp = type === 'police', jy = jp ? 0.43 : 0; for (const x of jp ? [-0.4, 0.4] : [-0.38]) { b.add(new THREE.SphereGeometry(0.15, 14, 9), mat(x, 1.32 + jy, -0.2), '#a8704a'); b.add(new THREE.SphereGeometry(0.158, 18, 8, 0, TAU, 0, Math.PI * 0.45), mat(x, 1.335 + jy, -0.21, -0.15, 0, 0), jp ? '#6b5a3a' : '#1d1a18'); b.add(new THREE.CapsuleGeometry(0.17, 0.16, 3, 12), mat(x, 1.0 + jy, -0.22), jp ? '#8a7448' : '#3a7bd5'); } return b.build(); });
+  return once('dummy' + type, () => { const b = new Batch(), jp = type === 'police', jy = jp ? 0.43 : 0; for (const x of jp ? [-0.4, 0.4] : [-0.38]) { b.add(new THREE.SphereGeometry(0.15, 14, 9), mat(x, 1.32 + jy, -0.2), '#a8704a'); b.add(new THREE.SphereGeometry(0.158, 18, 8, 0, TAU, 0, Math.PI * 0.45), mat(x, 1.335 + jy, -0.21, -0.15, 0, 0), jp ? '#6b5a3a' : '#1d1a18'); b.add(new THREE.CapsuleGeometry(0.17, 0.16, 3, 12), mat(x, 1.0 + jy, -0.22), jp ? '#8a7448' : '#3a7bd5'); } return setSurfaces(b.build(), {}); });
 }
 const _wp = new THREE.Vector3(), _wq = new THREE.Quaternion(), _we = new THREE.Euler(), _wsc = new THREE.Vector3();
 function materials() {
   if (bodyMat) return;
-  bodyMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  bodyMat = pbrMaterial({ vertexColors: true });
   glassMat = glossMaterial({ color: 0x24394d, transparent: true, opacity: 0.5, depthWrite: false }, { rough: 0.04, f0: 0.1 });
   lightMats = [new THREE.MeshBasicMaterial({ color: 0xff2a2a }), new THREE.MeshBasicMaterial({ color: 0x2a5cff })];
   policeText = new THREE.MeshBasicMaterial({ map: textPlate('POLICE', 256, 64, '#ffffff', '#1d4fbf'), transparent: false });
