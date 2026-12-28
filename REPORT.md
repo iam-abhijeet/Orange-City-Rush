@@ -34,7 +34,7 @@ These FPS numbers only compare before with after. They do not predict FPS on a p
 
 **Not tested:** real iPhone or PC FPS, touch on a real phone, full 3-minute rounds. This game has no online host/join, so there was no 4-player test.
 
-## Step 2: GPU instancing (built, waiting for approval)
+## Step 2: GPU instancing (approved 28 Dec 2026)
 
 **Changed**
 - New `js/instancing.js`: one model is drawn many times in a single call. Only items on screen (or whose shadow is) are drawn, with a lighter model for distance.
