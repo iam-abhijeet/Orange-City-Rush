@@ -1,5 +1,6 @@
 // Orange City Rush: game loop, player, camera, wanted system, police, quality scaling, menus.
 import * as THREE from 'three';
+import { installSoftShadows, setSoftness, aimSun } from './shade.js';
 import { City } from './city.js';
 import { buildHero, buildGirlfriend, rigExtras } from './characters.js';
 import { Vehicle, Wheels } from './vehicles.js';
@@ -32,7 +33,7 @@ class Game {
   constructor() {
     this.canvas = $('gl');
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: !MOBILE, powerPreference: 'high-performance', stencil: false });
-    this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    installSoftShadows(); this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(60, 1, 0.25, 400);
     this.input = new Input(this.canvas); this.sfx = new Sfx();
@@ -49,7 +50,7 @@ class Game {
     const M = MOODS[key] || MOODS.evening; this.mood = MOODS[key] ? key : 'evening'; const soft = this.skyDome.use(this.mood);
     this.horizon.copy(M.fog); this.scene.fog.color.copy(M.fog); this.sun.color.copy(M.light); this.sun.intensity = M.power;
     this.hemi.color.setRGB(1, 1, 1).lerp(soft, M.softMix); if (M.night) this.hemi.color.multiply(M.fallback).multiplyScalar(1.4); this.hemi.groundColor.copy(M.ground); this.hemi.intensity = M.soft;
-    if (this.player) this.placeSun(this.player.x, this.player.z);
+    setSoftness(this.sun, this.sun.shadow.camera.right, this.mood); if (this.player) this.placeSun(this.player.x, this.player.z);
     for (const b of document.querySelectorAll('.skyOpt button')) b.classList.toggle('on', b.dataset.sky === this.mood);
   }
   setupScene() {
@@ -58,7 +59,7 @@ class Game {
     s.fog = new THREE.Fog(this.horizon, 110, 350); s.background = this.horizon;
     this.hemi = new THREE.HemisphereLight(0xffe0bd, 0x6f6a55, 1.35); s.add(this.hemi);
     this.sun = new THREE.DirectionalLight(0xffc58a, 2.7); this.sun.castShadow = true; s.add(this.sun); s.add(this.sun.target);
-    const sc = this.sun.shadow.camera; sc.left = -45; sc.right = 45; sc.top = 45; sc.bottom = -45; sc.near = 1; sc.far = 260; this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 0.05;
+    const sc = this.sun.shadow.camera; sc.left = -45; sc.right = 45; sc.top = 45; sc.bottom = -45; sc.near = 1; sc.far = 260; this.sun.shadow.bias = -0.0003; this.sun.shadow.normalBias = 0.04;
     this.sunDir = SKY.sun.value;
     this.skyDome = new SkyDome(this.renderer, s, MOBILE ? 1024 : 2048); this.sky = this.skyDome.mesh; this.setMood(this.mood);
     this.wheels = new Wheels(s, 150); this.effects = new Effects(s); this.contacts = new MovingContacts(s);
@@ -172,9 +173,9 @@ class Game {
     this.scene.fog.near = Q.fog[0]; this.scene.fog.far = Q.fog[1]; this.camera.far = Q.far; this.camera.updateProjectionMatrix();
     this.sun.castShadow = Q.shadow > 0; const ms = Q.shadow === 2 ? 2048 : 1024;
     if (this.sun.shadow.mapSize.x !== ms) { this.sun.shadow.mapSize.set(ms, ms); this.sun.shadow.map?.dispose(); this.sun.shadow.map = null; }
-    const sc = this.sun.shadow.camera; const ext = Q.shadow === 2 ? 50 : 30; sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.updateProjectionMatrix();
+    const sc = this.sun.shadow.camera; const ext = Q.shadow === 2 ? 50 : 30; sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.updateProjectionMatrix(); setSoftness(this.sun, ext, this.mood);
     if (this.city) {
-      this.city.setShadows(Q.shadow === 2); this.peds.renderer.setShadows(Q.shadow > 0);
+      this.city.setShadows(Q.shadow); this.peds.renderer.setShadows(Q.shadow > 0);
       this.peds.setCount(Q.npc); this.traffic.setCount(Q.traffic); this.policeMax = Q.police;
       this.blob.visible = Q.shadow === 0; this.wheels.setShadows(Q.shadow > 0);
     }
@@ -241,7 +242,7 @@ class Game {
     this.cam.yaw += dt * 0.15; this.updateCamera(dt, true);
   }
   allVehicles() { return this.parked.concat(this.traffic.cars.filter(v => !v.inactive), this.traffic.police.filter(v => !v.inactive)); }
-  placeSun(x, z) { this.sun.position.set(x + this.sunDir.x * 120, this.sunDir.y * 120, z + this.sunDir.z * 120); this.sun.target.position.set(x, 0, z); }
+  placeSun(x, z) { aimSun(this.sun, this.sunDir, x, z); }
 
   update(dt) {
     this.time += dt; const run = this.run; run.t += dt; const p = this.player;
@@ -284,7 +285,7 @@ class Game {
     const v = p.vehicle;
     this.hud.update({ dt, time: this.time, health: run.health, stars: run.stars, flash: run.stars > 0 && run.unseen > 0.6, score: run.score, mag: run.mag, reserve: run.reserve, reloading: run.reloadT > 0, driving: !!v, speed: v ? v.speed : 0, prompt: this.prompt, aim: this.aiming || (inp.touch && !v), crossHit: this.crossHit, x: p.x, z: p.z, hurt: run.hurt, left: run.left, nitro: run.nitro, vhp: v ? v.health : -1 });
     this.mmT = (this.mmT || 0) + dt; if (this.mmT > (MOBILE ? 1 / 15 : 1 / 30)) { this.mmT = 0; this.hud.minimap(p.x, p.z, this.cam.yaw, { driving: !!v, pickups: this.pickups.items, police: this.traffic.police, heading: v ? v.heading : p.heading }); }
-    this.placeSun(p.x, p.z);
+    { const f = this.camera.getWorldDirection(this._fwd || (this._fwd = new THREE.Vector3())), k = this.sun.shadow.camera.right * 0.45 / Math.max(0.3, Math.hypot(f.x, f.z)); this.placeSun(p.x + f.x * k, p.z + f.z * k); } // most of the shadow map lies ahead of the camera
     this.blob.position.set(p.x, 0.06, p.z); this.blob.visible = QUALITY[this.q].shadow === 0 && !v;
   }
   // ---------------- player on foot ----------------

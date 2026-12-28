@@ -50,6 +50,7 @@ A compact Nagpur with Wardha Road, Kamptee Road, Amravati Road, Inner Ring Road 
 - Vehicles use metal / roughness / clear-coat (PBR) materials: glossy paint, chrome bumpers, alloy rims, matt rubber and plastic.
 - Ambient occlusion: soft dark patches where vehicles, people, trees, lamps, stalls and buildings meet the ground (`js/contact.js`), plus shading baked into the vehicle models.
 - Two high dynamic range skies painted in code (`js/sky.js`): Monsoon evening and Moonlit night. The same panorama is the backdrop, the reflection in water, glass and paint, and the source of the soft light. Choose one on the rider screen or in the pause menu; the game remembers it.
+- Soft shadows (`js/shade.js`): crisp where they touch their owner and softer the further they fall. Tree crowns let round spots of light through. On Medium, trees, lamps, stalls, people and vehicles cast shadows; on High, houses too.
 - Trees, lamps, stalls, string lights and people are drawn with GPU instancing (`js/instancing.js`).
 - Vehicles are smooth high-poly models (`js/shapes.js`, `js/vehicles.js`) with a lighter version for distance. Progress is in [REPORT.md](REPORT.md).
 - Plain HTML and JavaScript modules (`index.html` and `js/`), no build step, served as is by GitHub Pages.

@@ -37,7 +37,7 @@ export class Field {
     for (const L of this.levels) for (const p of L.meshes) p.im.count = 0;
     for (const o of this.items) {
       const d = Math.hypot(o.x - view.eye.x, o.y - view.eye.y, o.z - view.eye.z); let l = 0; while (l < n && d > this.levels[l].to * view.detail * (o.lod >= 0 && o.lod <= l ? 1.08 : 1)) l++; // 8% overlap stops flicker at the border
-      o.lod = l; if (l === n || !onScreen(o.x, o.y, o.z, o.r, l === 0 ? o.h : 0)) continue;
+      o.lod = l; if (l === n || !onScreen(o.x, o.y, o.z, o.r, d < 60 ? o.h : 0)) continue;
       for (const p of this.levels[l].meshes) { if (p.variant !== undefined && p.variant !== o.variant) continue; const i = p.im.count++; p.im.instanceMatrix.array.set(o.m, i * 16); if (p.tint) p.im.instanceColor.setXYZ(i, o.color.r, o.color.g, o.color.b); }
     }
     for (const L of this.levels) for (const p of L.meshes) {

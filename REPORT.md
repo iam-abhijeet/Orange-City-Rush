@@ -246,3 +246,29 @@ The heaviest case is a view filled with road: 220 to 283 ms on Medium, 300 to 34
 **Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions. Collision map identical. Sky buttons clicked on a phone-size and a PC-size screen: the sky changed, the choice survived a reload, and switching six times did not add textures. Loading with the real game loop running: 0 errors.
 
 **Not tested:** real iPhone or PC FPS and memory, how the skies look on a real iPhone, touch on a real phone, full 3-minute rounds.
+
+## Step 10: soft shadows (built, waiting for approval)
+
+**Changed**
+- Shadow edges are crisp at the foot of an object and get softer the further the shadow falls (percentage-closer soft shadows, `js/shade.js`).
+- Tree crowns let round spots of light through, so tree shade is dappled instead of one flat dark patch.
+- Medium quality (phones) now shows tree, lamp and stall shadows. Before, only people and vehicles had them there.
+- Shadows fade out at the end of their range instead of stopping at a line, and most of the range now lies ahead of the camera. The shadow map moves in whole pixels, which should stop edges from crawling while driving (checked on still pictures only).
+- Sunlight and moonlight are about 20% stronger and the soft sky light about 10% weaker, otherwise the shade was hard to see.
+
+**Not changed**
+- Houses cast shadows on High only. Low quality has no sun shadows, only the contact shade of step 8.
+- The spots of light do not move with the wind.
+
+**Benchmark** (evening, average of the same 4 places; 1280x720, software rendering on a cloud CPU with no graphics card)
+
+| Quality | FPS before / after | Frame ms before / after |
+|---|---|---|
+| Medium (phone) | 3.6 / 3.3 | 276 / 299 (+8%) |
+| High (PC) | 3.0 / 2.9 | 338 / 349 (+3%) |
+
+Triangles and draw calls of the main picture are the same. The new shadow casters on Medium are extra work that these counters do not show. These numbers do not predict FPS on a phone or PC.
+
+**Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions. Collision map identical. Loading with the real game loop: 0 errors. Sky buttons still work. Pictures checked on High in both skies, on Medium and Low in the evening.
+
+**Not tested:** real iPhone or PC FPS, how the shadow edges look in motion on a real screen, touch on a real phone, full 3-minute rounds.

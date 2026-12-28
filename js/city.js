@@ -1,6 +1,7 @@
 // Builds the static city: ground, roads, sidewalks, buildings, landmarks, trees, signs.
 // Static geometry is merged per 100 m chunk (3 meshes per chunk) so frustum culling keeps draw calls low.
 import * as THREE from 'three';
+import { leafShade } from './shade.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { R, rng, mat, Batch, bake, merge, segDist, clamp, blobGeo, taperTube, TAU } from './util.js';
 import { gridGeo, flip, tube } from './shapes.js';
@@ -265,9 +266,9 @@ export class City {
       add(c.b, this.mat.bldg, 'b'); add(c.p, this.mat.props, 'p'); add(c.s, this.mat.sign, 's');
     }
     this.f.contact = staticContacts(this.group, this.col, (x, z) => Math.max(this.groundAt(x, z), 0.05));
-    this.chunks.clear(); for (const k in this.f) this.f[k].build();
+    this.chunks.clear(); for (const k in this.f) this.f[k].build(); const shade = leafShade(); for (const L of this.f.crown.levels) for (const p of L.meshes) p.im.customDepthMaterial = shade;
   }
-  setShadows(on) { for (const m of this.staticMeshes) m.castShadow = on && m.name !== 's'; for (const k in this.f) this.f[k].setShadows(on); }
+  setShadows(level) { for (const m of this.staticMeshes) m.castShadow = level > 1 && m.name !== 's'; for (const k in this.f) this.f[k].setShadows(level > 0); } // 1 = trees, lamps and stalls only, 2 = houses too
 
   buildGround() {
     const g = new THREE.PlaneGeometry(WORLD * 2.6, WORLD * 2.6); g.rotateX(-Math.PI / 2);

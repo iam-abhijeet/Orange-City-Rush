@@ -5,8 +5,8 @@ import * as THREE from 'three';
 const V = (x, y, z) => new THREE.Vector3(x, y, z).normalize(), C = (r, g, b) => new THREE.Color().setRGB(r, g, b);
 // all colours are linear; values above 1 are brighter than white
 export const MOODS = {
-  evening: { name: 'Monsoon evening', night: 0, sun: V(-0.7, 0.46, 0.5), light: C(1, 0.62, 0.36), power: 2.3, soft: 1.6, softMix: 0.45, fog: C(0.6, 0.4, 0.31), glow: C(0.8, 0.5, 0.28), town: C(0.13, 0.1, 0.1), ground: C(0.2, 0.16, 0.13), fallback: C(0.95, 0.8, 0.78) },
-  night: { name: 'Moonlit night', night: 1, sun: V(-0.42, 0.55, -0.72), light: C(0.56, 0.7, 1), power: 1.5, soft: 0.95, softMix: 0.7, fog: C(0.035, 0.05, 0.095), glow: C(0.22, 0.29, 0.42), town: C(0.018, 0.02, 0.032), ground: C(0.09, 0.09, 0.12), fallback: C(0.4, 0.52, 0.95) },
+  evening: { name: 'Monsoon evening', night: 0, sun: V(-0.7, 0.46, 0.5), light: C(1, 0.62, 0.36), power: 2.8, soft: 1.4, softMix: 0.45, fog: C(0.6, 0.4, 0.31), glow: C(0.8, 0.5, 0.28), town: C(0.13, 0.1, 0.1), ground: C(0.2, 0.16, 0.13), fallback: C(0.95, 0.8, 0.78) },
+  night: { name: 'Moonlit night', night: 1, sun: V(-0.42, 0.55, -0.72), light: C(0.56, 0.7, 1), power: 1.8, soft: 0.85, softMix: 0.7, fog: C(0.035, 0.05, 0.095), glow: C(0.22, 0.29, 0.42), town: C(0.018, 0.02, 0.032), ground: C(0.09, 0.09, 0.12), fallback: C(0.4, 0.52, 0.95) },
 };
 // shared by the sky dome and every shiny material
 export const SKY = { skyMap: { value: null }, sun: { value: V(-0.7, 0.46, 0.5) }, glow: { value: new THREE.Color() }, town: { value: new THREE.Color() }, night: { value: 0 } };
