@@ -1,6 +1,7 @@
 // Canvas-generated textures: building facade atlas, road, ground, signboard atlas.
 import * as THREE from 'three';
 import { rng } from './util.js';
+import { normalFrom } from './surfaces.js';
 
 export const FONT = '"Baloo 2", "Noto Sans Devanagari", "Kohinoor Devanagari", system-ui, sans-serif';
 
@@ -17,39 +18,42 @@ function rr(g, x, y, w, h, r) { g.beginPath(); g.roundRect ? g.roundRect(x, y, w
 export function facadeAtlas() {
   const S = 256, Q = 2, c = canvas(S * 2 * Q, S * 2 * Q), m = canvas(S * 2 * Q, S * 2 * Q); // drawn in 256 px units at double resolution
   const g = c.getContext('2d'), k = m.getContext('2d'); g.scale(Q, Q); k.scale(Q, Q);
+  const hc = canvas(S * 2 * Q, S * 2 * Q), h = hc.getContext('2d'); h.scale(Q, Q); h.fillStyle = '#909090'; h.fillRect(0, 0, S * 2, S * 2); // heights for the normal map
+  const high = (x, y, w, l, v) => { h.fillStyle = `rgb(${v},${v},${v})`; h.fillRect(x, y, w, l); };
   const R = rng(7);
   g.fillStyle = '#f4efe6'; g.fillRect(0, 0, S * 2, S * 2);
   k.fillStyle = '#fff'; k.fillRect(0, 0, S * 2, S * 2);
   // plaster noise
   for (let i = 0; i < 9000; i++) { const v = 225 + R() * 30 | 0; g.fillStyle = `rgba(${v},${v - 4},${v - 10},.35)`; g.fillRect(R() * S * 2, R() * S * 2, 2, 2); }
-  const glass = (x, y, w, h) => { const gr = g.createLinearGradient(x, y, x + w * .4, y + h); gr.addColorStop(0, '#6f97b4'); gr.addColorStop(.55, '#3d5f7c'); gr.addColorStop(1, '#2c4560'); g.fillStyle = gr; g.fillRect(x, y, w, h); k.fillStyle = '#000'; k.fillRect(x, y, w, h); };
-  const dark = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); k.fillStyle = '#000'; k.fillRect(x, y, w, h); };
+  const glass = (x, y, w, h) => { const gr = g.createLinearGradient(x, y, x + w * .4, y + h); gr.addColorStop(0, '#6f97b4'); gr.addColorStop(.55, '#3d5f7c'); gr.addColorStop(1, '#2c4560'); g.fillStyle = gr; g.fillRect(x, y, w, h); k.fillStyle = '#000'; k.fillRect(x, y, w, h); high(x, y, w, h, 40); };
+  const dark = (x, y, w, h, col, v) => { if (v) high(x, y, w, h, v); g.fillStyle = col; g.fillRect(x, y, w, h); k.fillStyle = '#000'; k.fillRect(x, y, w, h); };
   // cell 0 (0,0): residential window with sunshade + grill
   { const x0 = 0, y0 = 0; const wx = x0 + 62, wy = y0 + 70, ww = 132, wh = 110;
     g.fillStyle = 'rgba(0,0,0,.08)'; g.fillRect(x0, y0 + S - 18, S, 18); // floor band shade
-    dark(wx - 8, wy - 8, ww + 16, wh + 16, '#e9e2d4');
+    dark(wx - 8, wy - 8, ww + 16, wh + 16, '#e9e2d4', 165);
     glass(wx, wy, ww, wh);
-    dark(wx + ww / 2 - 3, wy, 6, wh, '#d8cfc0'); dark(wx, wy + wh * .45, ww, 5, '#d8cfc0');
+    dark(wx + ww / 2 - 3, wy, 6, wh, '#d8cfc0', 100); dark(wx, wy + wh * .45, ww, 5, '#d8cfc0', 100);
     for (let i = 1; i < 6; i++) dark(wx + i * ww / 6 - 1, wy, 2, wh, 'rgba(60,50,40,.55)');
-    dark(wx - 20, wy - 30, ww + 40, 14, '#cfc6b6'); dark(wx - 20, wy - 16, ww + 40, 6, 'rgba(0,0,0,.25)'); // chajja
-    dark(wx - 10, wy + wh + 6, ww + 20, 8, '#d9d1c2');
+    dark(wx - 20, wy - 30, ww + 40, 14, '#cfc6b6', 235); dark(wx - 20, wy - 16, ww + 40, 6, 'rgba(0,0,0,.25)'); // chajja
+    dark(wx - 10, wy + wh + 6, ww + 20, 8, '#d9d1c2', 215);
   }
   // cell 1 (1,0): office glass curtain wall
   { const x0 = S, y0 = 0; glass(x0 + 8, y0 + 30, S - 16, S - 64);
-    dark(x0 + S / 2 - 4, y0 + 30, 8, S - 64, '#b9c3c9'); dark(x0 + 8, y0 + S / 2 + 10, S - 16, 5, '#b9c3c9');
+    dark(x0 + S / 2 - 4, y0 + 30, 8, S - 64, '#b9c3c9', 130); dark(x0 + 8, y0 + S / 2 + 10, S - 16, 5, '#b9c3c9', 130);
     g.fillStyle = 'rgba(255,255,255,.18)'; g.beginPath(); g.moveTo(x0 + 20, y0 + 40); g.lineTo(x0 + 90, y0 + 40); g.lineTo(x0 + 30, y0 + 200); g.lineTo(x0 + 20, y0 + 200); g.fill();
   }
   // cell 2 (0,1): ground-floor shop: shutter half open with lit interior
-  { const x0 = 0, y0 = S; dark(x0 + 14, y0 + 70, S - 28, S - 70, '#3a3026');
+  { const x0 = 0, y0 = S; dark(x0 + 14, y0 + 70, S - 28, S - 70, '#3a3026', 40);
     const gr = g.createLinearGradient(0, y0 + 150, 0, y0 + S); gr.addColorStop(0, '#ffd99a'); gr.addColorStop(1, '#b88a4a'); g.fillStyle = gr; g.fillRect(x0 + 22, y0 + 150, S - 44, S - 150);
     for (let i = 0; i < 6; i++) dark(x0 + 34 + i * 33, y0 + 165 + (i % 2) * 14, 22, 40, ['#e85a3a', '#3a8fd8', '#f2c21b', '#5bb85b', '#d84aa0', '#ff8f2e'][i]);
-    for (let y = 70; y < 150; y += 9) dark(x0 + 14, y0 + y, S - 28, 6, '#9aa0a4');
+    for (let y = 70; y < 150; y += 9) dark(x0 + 14, y0 + y, S - 28, 6, '#9aa0a4', 130);
     dark(x0 + 14, y0 + 70, S - 28, 3, '#6c7276');
-    dark(x0, y0 + 20, S, 40, '#e8e0d0'); // sign band (signs overlay)
+    dark(x0, y0 + 20, S, 40, '#e8e0d0', 190); // sign band (signs overlay)
   }
   // cell 3 (1,1): scalloped clay roof tiles
   { const x0 = S, y0 = S; g.save(); g.beginPath(); g.rect(x0, y0, S, S); g.clip(); g.fillStyle = '#6d6058'; g.fillRect(x0, y0, S, S);
-    for (let row = 6; row >= -1; row--) for (let i = 0; i < 9; i++) { const w = S / 8, h = S / 6, x = x0 + i * w - (row & 1 ? w / 2 : 0), y = y0 + row * h, v = 176 + ((i % 8) * 37 + (row + 6) % 6 * 53) % 64 | 0; const gr = g.createLinearGradient(x, 0, x + w, 0); gr.addColorStop(0, `rgb(${v * .62 | 0},${v * .6 | 0},${v * .58 | 0})`); gr.addColorStop(.4, `rgb(${v},${v},${v})`); gr.addColorStop(1, `rgb(${v * .66 | 0},${v * .64 | 0},${v * .62 | 0})`); g.fillStyle = gr; g.beginPath(); g.moveTo(x + 1, y - 4); g.lineTo(x + w - 1, y - 4); g.lineTo(x + w - 1, y + h * .8); g.quadraticCurveTo(x + w / 2, y + h * 1.32, x + 1, y + h * .8); g.closePath(); g.fill(); g.strokeStyle = 'rgba(40,26,20,.6)'; g.lineWidth = 1.6; g.stroke(); } g.restore(); }
+    for (let row = 6; row >= -1; row--) for (let i = 0; i < 9; i++) { const w = S / 8, h = S / 6, x = x0 + i * w - (row & 1 ? w / 2 : 0), y = y0 + row * h, v = 176 + ((i % 8) * 37 + (row + 6) % 6 * 53) % 64 | 0; const gr = g.createLinearGradient(x, 0, x + w, 0); gr.addColorStop(0, `rgb(${v * .62 | 0},${v * .6 | 0},${v * .58 | 0})`); gr.addColorStop(.4, `rgb(${v},${v},${v})`); gr.addColorStop(1, `rgb(${v * .66 | 0},${v * .64 | 0},${v * .62 | 0})`); g.fillStyle = gr; g.beginPath(); g.moveTo(x + 1, y - 4); g.lineTo(x + w - 1, y - 4); g.lineTo(x + w - 1, y + h * .8); g.quadraticCurveTo(x + w / 2, y + h * 1.32, x + 1, y + h * .8); g.closePath(); g.fill(); g.strokeStyle = 'rgba(40,26,20,.6)'; g.lineWidth = 1.6; g.stroke(); } g.restore();
+    h.save(); h.beginPath(); h.rect(x0, y0, S, S); h.clip(); for (let row = 6; row >= -1; row--) for (let i = 0; i < 9; i++) { const w = S / 8, l = S / 6, x = x0 + i * w - (row & 1 ? w / 2 : 0), y = y0 + row * l, gr = h.createLinearGradient(x, 0, x + w, 0); for (const [t, v] of [[0, 50], [0.2, 130], [0.5, 170], [0.8, 130], [1, 50]]) gr.addColorStop(t, `rgb(${v},${v},${v})`); h.fillStyle = gr; h.beginPath(); h.moveTo(x, y - 4); h.lineTo(x + w, y - 4); h.lineTo(x + w, y + l * .8); h.quadraticCurveTo(x + w / 2, y + l * 1.32, x, y + l * .8); h.closePath(); h.fill(); } h.restore(); }
   // rust and rain marks below the window grill, scratches on frames and shutter
   for (let i = 0; i < 9; i++) { const x = 60 + R() * 136, l = 14 + R() * 38, gr = g.createLinearGradient(0, 188, 0, 188 + l); gr.addColorStop(0, `rgba(118,70,38,${.25 + R() * .3})`); gr.addColorStop(1, 'rgba(118,70,38,0)'); g.fillStyle = gr; g.fillRect(x, 188, 1.5 + R() * 4, l); }
   for (let i = 0; i < 130; i++) { g.fillStyle = R() < .5 ? 'rgba(110,62,34,.4)' : 'rgba(40,40,42,.3)'; g.fillRect(16 + R() * 224, S + 70 + R() * 80, 1 + R() * 9, 1 + R() * 3); }
@@ -57,7 +61,7 @@ export function facadeAtlas() {
   const id = g.getImageData(0, 0, S * 2 * Q, S * 2 * Q), md = k.getImageData(0, 0, S * 2 * Q, S * 2 * Q).data;
   for (let i = 0; i < id.data.length; i += 4) id.data[i + 3] = md[i] > 128 ? 255 : 128;
   g.putImageData(id, 0, 0);
-  const t = tex(c, false, 8); t.premultiplyAlpha = false; return t;
+  const t = tex(c, false, 8); t.premultiplyAlpha = false; return { map: t, normal: normalFrom(h, 2.6, { soften: 2 }) };
 }
 
 // Signboard atlas: slots of 512x128 (4 columns, 16 rows).

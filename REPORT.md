@@ -109,3 +109,29 @@ The heaviest case is a view filled with road: 220 to 283 ms on Medium, 300 to 34
 **Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions.
 
 **Not tested:** real iPhone or PC FPS, touch on a real phone, full 3-minute rounds.
+
+## Step 5: normal maps (built, waiting for approval)
+
+**Changed**
+- Each main surface is now also painted as a height picture, and a normal map is made from it at load (`normalFrom` in `js/surfaces.js`).
+- Potholes on roads and junctions, with broken edges, sloping sides and loose gravel.
+- Cracks and repair patches catch the light on one side and fall dark on the other.
+- Walls: windows sit back, sunshades and sills stand out, peeled paint is sunk in. Clay roof tiles are rounded. Footpath slabs are slightly uneven, with chipped kerbs.
+
+**Not changed**
+- Potholes are visual only: they do not shake or slow a vehicle, and the ground stays flat for driving. The collision map is identical to step 4.
+- Grass, trees, props and vehicles have no normal map yet, to save speed.
+- No water or shine yet. That is step 6.
+
+**Benchmark** (average of the same 4 places; 1280x720, software rendering on a cloud CPU with no graphics card)
+
+| Quality | FPS before / after | Frame ms before / after | Triangles | Draw calls |
+|---|---|---|---|---|
+| Medium (phone) | 4.3 / 4.0 | 235 / 250 | 253k, same | 131, same |
+| High (PC) | 3.4 / 3.2 | 294 / 313 | 301k, same | 131, same |
+
+"Before" is step 4, measured again next to step 5, so it differs a little from the step 4 table. The normal maps add about 20 MB of texture memory (estimate). City loading took 1.8 s before and 2.2 s after, with four tests running at once. These numbers do not predict FPS on a phone or PC.
+
+**Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions.
+
+**Not tested:** real iPhone or PC FPS and memory, touch on a real phone, full 3-minute rounds.

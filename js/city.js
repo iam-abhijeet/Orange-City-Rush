@@ -106,13 +106,13 @@ function obbOverlap(x, z, hw, hd, ang, o) {
 }
 
 // ---------------- materials ----------------
-function buildingMaterial(atlas, age) {
+function buildingMaterial({ map: atlas, normal }, { map: age, normal: ageNormal }) {
   const m = new THREE.MeshLambertMaterial({ map: atlas });
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.ageTex = { value: age };
+    sh.uniforms.ageTex = { value: age }; sh.uniforms.slopeTex = { value: normal }; sh.uniforms.ageSlope = { value: ageNormal };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPos; attribute vec3 color; attribute vec2 aoff; varying vec3 vTint; varying vec2 vAoff;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPos = position; vTint = color; vAoff = aoff;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D ageTex; varying vec3 vPos; varying vec3 vTint; varying vec2 vAoff;')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D ageTex, slopeTex, ageSlope; varying vec3 vPos; varying vec3 vTint; varying vec2 vAoff;')
       .replace('#include <map_fragment>', `
         vec2 fu = fract(vMapUv);
         vec2 cuv = vAoff + 0.5 * (0.012 + fu * 0.976);
@@ -126,9 +126,13 @@ function buildingMaterial(atlas, age) {
         vec3 paint = texelColor.rgb * vTint; vec3 aged = mix(paint, age.rgb * (0.45 + 0.55 * texelColor.rgb), worn);
         diffuseColor.rgb *= mix(texelColor.rgb * (1.0 - 0.1 * worn), aged, wall);
         if (!flatTop && !tiles) { float g = 1.0 - smoothstep(0.0, 1.5, vPos.y + (age.a - 0.3) * 1.2); diffuseColor.rgb *= mix(vec3(1.0), vec3(0.56, 0.52, 0.42), g * (office ? 0.5 : 0.85)); } // splash-back dirt at street level
-      `);
+        // depth: windows set back, sunshades and tiles standing out, peeled paint sunk in; only near enough to see it
+        vec2 tilt = vec2(0.0); float bump = flatTop ? 0.0 : 1.0 - smoothstep(0.03, 0.09, length(fwidth(vPos)));
+        if (bump > 0.0) tilt = ((texture2D(slopeTex, cuv).rg - 0.502) * 2.0 + (office || tiles ? vec2(0.0) : (texture2D(ageSlope, auv).rg - 0.502) * 2.0 * wall)) * bump;
+      `).replace('#include <normal_fragment_maps>', `
+        if (bump > 0.0) { vec3 side = normalize(cross(viewMatrix[1].xyz, normal)), up = cross(normal, side); normal = normalize(normal - tilt.x * side - tilt.y * up); }`);
   };
-  m.customProgramCacheKey = () => 'bldg2';
+  m.customProgramCacheKey = () => 'bldg3';
   return m;
 }
 
@@ -219,6 +223,7 @@ export class City {
   async build(progress = () => { }) {
     const step = async (msg, p) => { progress(msg, p); await new Promise(r => setTimeout(r, 0)); };
     this.atlas = facadeAtlas(); this.signs = new SignAtlas();
+    const paving = pavingMap();
     this.mat = {
       bldg: buildingMaterial(this.atlas, wallAgeMap()),
       props: projected(wearMap(), { size: 3.6, strength: 0.85 }),
@@ -227,7 +232,7 @@ export class City {
       road: asphaltMaterial(roadMap(), true),
       junction: asphaltMaterial(junctionMap(), false),
       ground: new THREE.MeshLambertMaterial({ map: grassMap() }),
-      pave: new THREE.MeshLambertMaterial({ map: pavingMap() }),
+      pave: new THREE.MeshLambertMaterial({ map: paving.map, normalMap: paving.normal }),
     };
     this.mat.ground.map.repeat.set(60, 60);
     const { leaf, bark, props: P } = this.mat;
@@ -300,7 +305,8 @@ export class City {
       const d = nodeWidth(k) / 2 + 3; const ang = Math.atan2(dx, dz); const px = -dz, pz = dx;
       for (let i = -s.w / 2 + 1; i < s.w / 2 - 0.5; i += 1.4) sb.add(G.box, mat(x + dx * d + px * i, 0.06, z + dz * d + pz * i, 0, ang, 0, 0.7, 0.02, 3), '#f6f3ea');
     }
-    const rg = rb.build(); const rm = new THREE.Mesh(rg, this.mat.road); rm.receiveShadow = true; rm.name = 'roads'; rm.renderOrder = 3; this.group.add(rm);
+    const rg = rb.build(); { const n = rg.attributes.position.count, k = n / SEGS.length, a = new Float32Array(n * 2); for (let i = 0; i < n; i++) { const s = SEGS[i / k | 0]; a[i * 2] = s.dx; a[i * 2 + 1] = s.dz; } rg.setAttribute('along', new THREE.BufferAttribute(a, 2)); } // road direction, for the normal map
+    const rm = new THREE.Mesh(rg, this.mat.road); rm.receiveShadow = true; rm.name = 'roads'; rm.renderOrder = 3; this.group.add(rm);
     rm.material.polygonOffset = true; rm.material.polygonOffsetFactor = -1; rm.material.polygonOffsetUnits = -2;
     const jm = new THREE.Mesh(jb.build(), this.mat.junction); jm.receiveShadow = true; jm.name = 'junctions'; jm.renderOrder = 2; this.group.add(jm); jm.material.polygonOffset = true; jm.material.polygonOffsetFactor = -1; jm.material.polygonOffsetUnits = -2;
     const pm = new THREE.Mesh(pb.build(), this.mat.pave); pm.receiveShadow = true; pm.name = 'footpaths'; pm.renderOrder = 1; this.group.add(pm);

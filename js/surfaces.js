@@ -17,6 +17,24 @@ function crackPath(R, len, ang, step = 12, branch = 0.13, depth = 0) {
 }
 function stroke(g, paths, w, dark, light) { g.lineJoin = g.lineCap = 'round'; for (const [col, k, o] of [[light, 2.1, 1.4], [dark, 1, 0]]) for (const p of paths) { g.strokeStyle = col; g.lineWidth = Math.max(0.8, w * p.w * k); g.beginPath(); p.pts.forEach((q, i) => i ? g.lineTo(q[0] + o, q[1] + o) : g.moveTo(q[0] + o, q[1] + o)); g.stroke(); } }
 
+// ---------------- normal maps ----------------
+// Each surface is painted twice: once in colour, once as a height picture (mid grey = level, darker = deeper). Slopes are read from the heights here.
+function heightCanvas(W, H) { const c = canvas(W, H), h = c.getContext('2d'); h.fillStyle = '#a0a0a0'; h.fillRect(0, 0, W, H); return h; }
+function cut(h, paths, w, deep = 1) { h.lineJoin = h.lineCap = 'round'; for (const [k, a] of [[2.6, 0.22], [1.3, 0.5]]) for (const p of paths) { h.strokeStyle = `rgba(0,0,0,${a * deep * 0.8})`; h.lineWidth = Math.max(1.6, w * p.w * k); h.beginPath(); p.pts.forEach((q, i) => i ? h.lineTo(q[0], q[1]) : h.moveTo(q[0], q[1])); h.stroke(); } }
+// slope along u in red, along v in green (0.5 = flat); rgb = true makes an ordinary normal map for three's own materials
+export function normalFrom(src, power, { rgb = false, soften = 1 } = {}) {
+  const { width: W, height: H } = src.canvas, px = src.getImageData(0, 0, W, H).data; let h = new Float32Array(W * H), t = new Float32Array(W * H); for (let i = 0; i < h.length; i++) h[i] = px[i * 4];
+  for (let n = 0; n < soften; n++) { // small blur, so edges become bevels
+    for (let y = 0; y < H; y++) for (let x = 0, o = y * W; x < W; x++) t[o + x] = (h[o + (x + W - 1) % W] + 2 * h[o + x] + h[o + (x + 1) % W]) / 4;
+    for (let y = 0; y < H; y++) { const a = (y + H - 1) % H * W, b = y * W, c = (y + 1) % H * W; for (let x = 0; x < W; x++) h[b + x] = (t[a + x] + 2 * t[b + x] + t[c + x]) / 4; } }
+  const N = rgb ? 4 : 2, d = new Uint8Array(W * H * N), k = power / 255;
+  for (let y = 0; y < H; y++) { const a = (y + H - 1) % H * W, b = y * W, c = (y + 1) % H * W; for (let x = 0; x < W; x++) { // rows are flipped: v runs up the picture
+    let sx = (h[b + (x + 1) % W] - h[b + (x + W - 1) % W]) * k, sy = (h[a + x] - h[c + x]) * k; const o = ((H - 1 - y) * W + x) * N;
+    if (rgb) { const l = 1 / Math.hypot(sx, sy, 1); d[o] = 127.5 - sx * l * 127.5; d[o + 1] = 127.5 - sy * l * 127.5; d[o + 2] = 127.5 + l * 127.5; d[o + 3] = 255; }
+    else { const l = 1 / Math.max(1, Math.hypot(sx, sy)); d[o] = 128 + sx * l * 127; d[o + 1] = 128 + sy * l * 127; } } }
+  const m = new THREE.DataTexture(d, W, H, rgb ? THREE.RGBAFormat : THREE.RGFormat); m.wrapS = m.wrapT = THREE.RepeatWrapping; m.generateMipmaps = true; m.minFilter = THREE.LinearMipmapLinearFilter; m.magFilter = THREE.LinearFilter; m.anisotropy = 2; m.needsUpdate = true; return m;
+}
+
 // ---------------- asphalt ----------------
 let _grain;
 function grain() { // stone chips in tar, seamless 256 px tile
@@ -25,24 +43,42 @@ function grain() { // stone chips in tar, seamless 256 px tile
   for (let i = 0; i < 2600; i++) { const v = R() < 0.5 ? 112 + R() * 46 : 44 + R() * 22, r = 0.7 + R() * 1.5; wrap(g, S, S, R() * S, R() * S, 3, g => { g.rotate(R() * 3); g.fillStyle = `rgba(${v | 0},${v | 0},${v + 2 | 0},.6)`; g.beginPath(); g.ellipse(0, 0, r, r * 0.7, 0, 0, TAU); g.fill(); }); }
   return _grain = c;
 }
-function asphaltBase(g, W, H, R, wx, n) { // tar, stains, patches, cracks
+function asphaltBase(g, h, W, H, R, wx, n) { // tar, stains, patches, cracks; h = the same shapes as heights
   g.fillStyle = g.createPattern(grain(), 'repeat'); g.fillRect(0, 0, W, H);
+  h.globalAlpha = 0.1; h.fillStyle = h.createPattern(grain(), 'repeat'); h.fillRect(0, 0, W, H); h.globalAlpha = 1;
   for (let i = 0; i < 26 * n; i++) { const r = 60 + R() * 170, d = R() < 0.55; wrap(g, W, H, R() * W, R() * H, r, g => { g.globalAlpha = 0.3; soft(g, r, d ? 'rgba(28,28,32,' : 'rgba(160,152,138,', 0.6 + R() * 0.3); }, wx); }
   for (let i = 0; i < 7 * n; i++) { // repair patches with a tar edge
-    const x = (0.1 + R() * 0.8) * W, y = R() * H, w = 60 + R() * 130, h = 70 + R() * 150, a = (R() - 0.5) * 0.12, dark = R() < 0.65; const k = R() * 6;
-    wrap(g, W, H, x, y, 200, g => { g.rotate(a); g.beginPath(); for (let j = 0; j <= 40; j++) { const t = j / 40 * TAU, e = Math.pow(Math.abs(Math.cos(t)), 0.35) * Math.sign(Math.cos(t)), f = Math.pow(Math.abs(Math.sin(t)), 0.35) * Math.sign(Math.sin(t)), q = 1 + 0.03 * Math.sin(t * 7 + k); g.lineTo(e * w / 2 * q, f * h / 2 * q); } g.closePath(); g.fillStyle = dark ? 'rgba(30,30,34,.5)' : 'rgba(142,138,130,.3)'; g.fill(); g.strokeStyle = 'rgba(18,18,20,.55)'; g.lineWidth = 5; g.stroke(); }, wx);
+    const x = (0.1 + R() * 0.8) * W, y = R() * H, w = 60 + R() * 130, l = 70 + R() * 150, a = (R() - 0.5) * 0.12, dark = R() < 0.65; const k = R() * 6;
+    const outline = g => { g.rotate(a); g.beginPath(); for (let j = 0; j <= 40; j++) { const t = j / 40 * TAU, e = Math.pow(Math.abs(Math.cos(t)), 0.35) * Math.sign(Math.cos(t)), f = Math.pow(Math.abs(Math.sin(t)), 0.35) * Math.sign(Math.sin(t)), q = 1 + 0.03 * Math.sin(t * 7 + k); g.lineTo(e * w / 2 * q, f * l / 2 * q); } g.closePath(); };
+    wrap(g, W, H, x, y, 200, g => { outline(g); g.fillStyle = dark ? 'rgba(30,30,34,.5)' : 'rgba(142,138,130,.3)'; g.fill(); g.strokeStyle = 'rgba(18,18,20,.55)'; g.lineWidth = 5; g.stroke(); }, wx);
+    wrap(h, W, H, x, y, 200, h => { outline(h); h.fillStyle = dark ? 'rgba(255,255,255,.2)' : 'rgba(0,0,0,.16)'; h.fill(); h.strokeStyle = 'rgba(0,0,0,.3)'; h.lineWidth = 4; h.stroke(); }, wx); // newer patches stand proud, older ones have sunk
   }
   for (let i = 0; i < 5 * n; i++) { // crazed "crocodile skin" areas
     const cx = R() * W, cy = R() * H, rad = 70 + R() * 90, q = 22, paths = []; const J = {}; const jit = (a, b) => J[a + ',' + b] || (J[a + ',' + b] = [(a + (R() - 0.5) * 0.75) * q, (b + (R() - 0.5) * 0.75) * q]);
     const m = Math.ceil(rad / q); for (let a = -m; a <= m; a++) for (let b = -m; b <= m; b++) { const p = jit(a, b); if (Math.hypot(...p) > rad * (0.75 + R() * 0.3)) continue; for (const o of [jit(a + 1, b), jit(a, b + 1)]) if (R() < 0.86) paths.push({ w: 0.6 + R() * 0.6, pts: [p, [(p[0] + o[0]) / 2 + (R() - 0.5) * 5, (p[1] + o[1]) / 2 + (R() - 0.5) * 5], o] }); }
     wrap(g, W, H, cx, cy, rad + 30, g => { g.save(); g.globalAlpha = 0.4; soft(g, rad, 'rgba(25,25,28,'); g.restore(); stroke(g, paths, 2, 'rgba(16,16,18,.85)', 'rgba(170,165,155,.22)'); }, wx);
+    wrap(h, W, H, cx, cy, rad + 30, h => { h.save(); h.globalAlpha = 0.3; soft(h, rad, 'rgba(0,0,0,'); h.restore(); cut(h, paths, 2, 0.8); }, wx);
   }
-  for (let i = 0; i < 9 * n; i++) { const len = 150 + R() * 480, ang = R() < 0.6 ? Math.PI / 2 + (R() - 0.5) * 0.7 : (R() - 0.5) * 0.9; const p = crackPath(R, len, ang); wrap(g, W, H, R() * W, R() * H, len * 1.2, g => stroke(g, p, 2.2 + R() * 1.6, 'rgba(14,14,16,.9)', 'rgba(176,170,158,.28)'), wx); }
+  for (let i = 0; i < 9 * n; i++) { const len = 150 + R() * 480, ang = R() < 0.6 ? Math.PI / 2 + (R() - 0.5) * 0.7 : (R() - 0.5) * 0.9; const p = crackPath(R, len, ang), x = R() * W, y = R() * H; let w; wrap(g, W, H, x, y, len * 1.2, g => stroke(g, p, w = 2.2 + R() * 1.6, 'rgba(14,14,16,.9)', 'rgba(176,170,158,.28)'), wx); wrap(h, W, H, x, y, len * 1.2, h => cut(h, p, w), wx); }
+}
+// a broken hole: crumbling rim, sloping sides, loose gravel and mud at the bottom
+function pothole(g, h, W, H, x, y, r, seed, wx) {
+  const sy = 0.7 + (seed % 5) * 0.09, rim = (g, k, o = 0) => { const Q = rng(seed + o), p = [2, 3, 5, 9, 16].map((n, i) => [n, Q() * TAU, [0.09, 0.07, 0.045, 0.03, 0.018][i]]); g.beginPath(); for (let i = 0; i < 90; i++) { const a = i / 90 * TAU; let q = 0.95; for (const [n, o, m] of p) q += m * Math.sin(a * n + o); q *= r * k; g.lineTo(Math.cos(a) * q, Math.sin(a) * q * sy); } g.closePath(); };
+  const stones = (g, fn) => { const Q = rng(seed + 1); for (let i = 0; i < r * 5; i++) { const a = Q() * TAU, d = Math.sqrt(Q()) * r * (i % 9 ? 0.88 : 1.35), q = 1 + Q() * Q() * r * 0.09, v = Q(), t = Q() * 3; g.save(); g.translate(Math.cos(a) * d, Math.sin(a) * d * sy); g.rotate(t); fn(g, q, v); g.restore(); } };
+  wrap(g, W, H, x, y, r * 2, g => {
+    g.save(); g.globalAlpha = 0.5; soft(g, r * 1.7, 'rgba(120,102,80,', sy); g.restore(); // crumbled dust round the hole
+    for (const [k, o, col] of [[1.03, 0, '#33302d'], [0.95, 5, '#1f1c1a'], [0.88, 6, '#3a322a'], [0.8, 7, '#574a3a'], [0.66, 8, '#66573f']]) { rim(g, k, o); g.fillStyle = col; g.fill(); } // broken layers of tar, dark under the lip g.save(); g.globalAlpha = 0.55; soft(g, r * 0.6, 'rgba(44,35,26,', sy); g.restore();
+    stones(g, (g, q, v) => { const c = 74 + v * 44 | 0; g.fillStyle = `rgb(${c},${c * 0.93 | 0},${c * 0.82 | 0})`; g.beginPath(); g.ellipse(0, 0, q, q * 0.75, 0, 0, TAU); g.fill(); });
+  }, wx);
+  wrap(h, W, H, x, y, r * 2, h => {
+    for (let i = 0; i < 30; i++) { rim(h, 1.05 - 0.55 * (i / 30) ** 1.6); h.fillStyle = 'rgba(0,0,0,.09)'; h.fill(); }
+    stones(h, (h, q, v) => { h.fillStyle = `rgba(255,255,255,${0.1 + v * 0.1})`; h.beginPath(); h.ellipse(0, 0, q, q * 0.75, 0, 0, TAU); h.fill(); });
+  }, wx);
 }
 function wearMask(g, W, H, R, n, rmax) { g.save(); g.globalCompositeOperation = 'destination-out'; for (let i = 0; i < n; i++) { const r = 1 + Math.pow(R(), 3) * rmax; g.fillStyle = `rgba(0,0,0,${0.35 + R() * 0.65})`; wrap(g, W, H, R() * W, R() * H, r * 1.3, g => { blob(g, r, R, 0.5 + R()); g.fill(); }, false); } g.restore(); }
 // one road width across, 28 m along: worn lane paint, wheel tracks, oil drips, dusty edges
 export function roadMap() {
-  const W = 1024, H = 2048, c = canvas(W, H), g = c.getContext('2d'), R = rng(3); asphaltBase(g, W, H, R, false, 1.5);
+  const W = 1024, H = 2048, c = canvas(W, H), g = c.getContext('2d'), h = heightCanvas(W, H), R = rng(3); asphaltBase(g, h, W, H, R, false, 1.5);
   for (const x of [0.17, 0.37, 0.63, 0.83]) { const gr = g.createLinearGradient((x - 0.06) * W, 0, (x + 0.06) * W, 0); gr.addColorStop(0, 'rgba(24,24,27,0)'); gr.addColorStop(0.5, 'rgba(24,24,27,.3)'); gr.addColorStop(1, 'rgba(24,24,27,0)'); g.fillStyle = gr; g.fillRect((x - 0.06) * W, 0, 0.12 * W, H); }
   for (let i = 0; i < 34; i++) { const x = (R() < 0.5 ? 0.27 : 0.73) * W + (R() - 0.5) * 60, r = 4 + R() * 22; wrap(g, W, H, x, R() * H, r, g => { g.fillStyle = `rgba(12,12,15,${0.25 + R() * 0.3})`; blob(g, r, R); g.fill(); }, false); }
   for (const s of [0, 1]) { const gr = g.createLinearGradient(s * W, 0, s ? W - 110 : 110, 0); gr.addColorStop(0, 'rgba(160,136,100,.75)'); gr.addColorStop(1, 'rgba(160,136,100,0)'); g.fillStyle = gr; g.fillRect(s ? W - 110 : 0, 0, 110, H); }
@@ -50,10 +86,11 @@ export function roadMap() {
   const p = canvas(W, H), k = p.getContext('2d'); k.fillStyle = '#ece8dc'; k.fillRect(42, 0, 22, H); k.fillRect(W - 64, 0, 22, H); // lane paint on its own layer, then chipped
   k.fillStyle = '#eebf35'; for (let i = 0; i < 4; i++) { k.beginPath(); k.roundRect ? k.roundRect(W / 2 - 15, i * 512 + 60, 30, 392, 6) : k.rect(W / 2 - 15, i * 512 + 60, 30, 392); k.fill(); }
   wearMask(k, W, H, R, 5200, 17); g.globalAlpha = 0.93; g.drawImage(p, 0, 0); g.globalAlpha = 1;
-  const late = [0, 1, 2, 3, 4].map(() => [R() * W, R() * H, crackPath(R, 300 + R() * 300, (R() - 0.5) * 0.8)]); for (const [x, y, q] of late) wrap(g, W, H, x, y, 700, g => stroke(g, q, 2.4, 'rgba(14,14,16,.85)', 'rgba(176,170,158,.22)'), false);
-  return finish(new THREE.CanvasTexture(c), 8);
+  const late = [0, 1, 2, 3, 4].map(() => [R() * W, R() * H, crackPath(R, 300 + R() * 300, (R() - 0.5) * 0.8)]); for (const [x, y, q] of late) wrap(g, W, H, x, y, 700, g => stroke(g, q, 2.4, 'rgba(14,14,16,.85)', 'rgba(176,170,158,.22)'), false), wrap(h, W, H, x, y, 700, h => cut(h, q, 2.4), false);
+  for (const [x, y, r, k] of [[0.2, 0.13, 78, 3], [0.31, 0.165, 32, 9], [0.67, 0.36, 92, 16], [0.12, 0.52, 58, 22], [0.4, 0.68, 46, 31], [0.84, 0.83, 74, 44], [0.74, 0.87, 28, 57]]) pothole(g, h, W, H, x * W, y * H, r, k, false);
+  return { map: finish(new THREE.CanvasTexture(c), 8), normal: normalFrom(h, 20) };
 }
-export function junctionMap() { const S = 1024, c = canvas(S, S), g = c.getContext('2d'); asphaltBase(g, S, S, rng(13), true, 0.75); return finish(new THREE.CanvasTexture(c), 8); }
+export function junctionMap() { const S = 1024, c = canvas(S, S), g = c.getContext('2d'), h = heightCanvas(S, S); asphaltBase(g, h, S, S, rng(13), true, 0.75); pothole(g, h, S, S, 300, 640, 88, 71, true); pothole(g, h, S, S, 780, 210, 56, 83, true); return { map: finish(new THREE.CanvasTexture(c), 8), normal: normalFrom(h, 20) }; }
 
 // ---------------- old painted walls ----------------
 // rgb = what shows through the paint, alpha = how much of it shows. Covers 4 bays x 4 floors.
@@ -70,20 +107,23 @@ export function wallAgeMap() {
   for (let i = 0; i < 150; i++) { const r = 2 + R() * 6, seed = i * 13; both(R() * S, R() * S, 12, g => { blob(g, r, rng(seed)); g.fillStyle = '#cbbda6'; g.fill(); }, k => { blob(k, r, rng(seed)); k.fillStyle = 'rgba(255,255,255,.75)'; k.fill(); }); } // chips
   for (let i = 0; i < 8; i++) { const l = 120 + R() * 260, p = crackPath(R, l, R() * TAU, 11, 0.1); both(R() * S, R() * S, l * 1.2, g => stroke(g, p, 2, '#4a3f34', '#4a3f34'), k => stroke(k, p, 1.9, 'rgba(255,255,255,.8)', 'rgba(255,255,255,0)')); }
   const a = g.getImageData(0, 0, S, S).data, b = k.getImageData(0, 0, S, S).data, d = new Uint8Array(S * S * 4); for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const i = (y * S + x) * 4, o = ((S - 1 - y) * S + x) * 4; d[o] = a[i]; d[o + 1] = a[i + 1]; d[o + 2] = a[i + 2]; d[o + 3] = b[i]; }
-  return finish(new THREE.DataTexture(d, S, S, THREE.RGBAFormat), 2);
+  for (let i = 0; i < b.length; i += 4) b[i] = 200 - Math.max(0, Math.min(1, (b[i] - 140) / 60)) * 130; k.putImageData(new ImageData(b, S, S), 0, 0); // only peeled paint, chips and cracks have depth, stains do not
+  return { map: finish(new THREE.DataTexture(d, S, S, THREE.RGBAFormat), 2), normal: normalFrom(k, 3.5) };
 }
 
 // ---------------- footpath, grass, wood, leaves ----------------
 // u 0..0.8 = paving across the footpath, u 0.84..1 = painted kerb; 6.4 m along
 export function pavingMap() {
-  const W = 1024, H = 1024, P = 820, c = canvas(W, H), g = c.getContext('2d'), R = rng(5); g.fillStyle = '#75695a'; g.fillRect(0, 0, W, H); const tw = P / 8, th = H / 16;
+  const W = 1024, H = 1024, P = 820, c = canvas(W, H), g = c.getContext('2d'), h = heightCanvas(W, H), T = rng(6), R = rng(5); g.fillStyle = '#75695a'; g.fillRect(0, 0, W, H); h.fillStyle = '#303030'; h.fillRect(0, 0, P, H); const tw = P / 8, th = H / 16;
   for (let y = 0; y < 16; y++) for (let x = 0; x < 8; x++) { const v = R() * 26 - 13, red = (x + y) % 2; const X = x * tw, Y = y * th; g.fillStyle = red ? `rgb(${184 + v | 0},${142 + v | 0},${116 + v | 0})` : `rgb(${200 + v | 0},${186 + v | 0},${164 + v | 0})`; const s = 2 + R(), q = R() < 0.05 ? 4 : 0; g.beginPath(); g.roundRect ? g.roundRect(X + s, Y + s + q, tw - 2 * s, th - 2 * s, 5) : g.rect(X + s, Y + s, tw - 2 * s, th - 2 * s); g.fill();
+    { const lo = 165 + T() * 40, gr = h.createLinearGradient(X, Y, X + (T() < 0.5 ? tw : 0), Y + th), v = lo + T() * 34; gr.addColorStop(0, `rgb(${lo},${lo},${lo})`); gr.addColorStop(1, `rgb(${v},${v},${v})`); h.fillStyle = gr; h.fillRect(X + s + 1, Y + s + 1, tw - 2 * s - 2, th - 2 * s - 2); if (T() < 0.12) { h.save(); h.beginPath(); h.rect(X + 3, Y + 3, tw - 6, th - 6); h.clip(); h.translate(X + tw * T(), Y); cut(h, crackPath(T, th * 1.5, 1.4, 8, 0.2), 2); h.restore(); } } // slabs sit a little uneven
     g.fillStyle = 'rgba(255,245,225,.16)'; g.fillRect(X + 5, Y + 4, tw - 10, 2); g.fillStyle = 'rgba(40,30,20,.2)'; g.fillRect(X + 5, Y + th - 6, tw - 10, 2); if (R() < 0.09) { g.save(); g.beginPath(); g.rect(X + 3, Y + 3, tw - 6, th - 6); g.clip(); g.translate(X + R() * tw, Y); stroke(g, crackPath(R, th * 1.6, 1.4 + (R() - 0.5), 8, 0.25), 1.8, 'rgba(50,40,32,.9)', 'rgba(255,240,215,.2)'); g.restore(); } if (R() < 0.025) { g.fillStyle = '#6d5f4c'; g.save(); g.translate(X + tw * (0.3 + R() * 0.4), Y + th / 2); blob(g, 26, R); g.fill(); g.restore(); } }
   for (let i = 0; i < 4500; i++) { const v = R() < 0.5; g.fillStyle = v ? 'rgba(255,246,228,.16)' : 'rgba(60,46,34,.18)'; g.fillRect(R() * P, R() * H, 1 + R() * 2.4, 1 + R() * 2.4); }
   for (let i = 0; i < 22; i++) { const r = 30 + R() * 90; g.save(); g.beginPath(); g.rect(0, 0, P, H); g.clip(); const X = R() * P, col = R() < 0.6 ? 'rgba(70,56,42,' : 'rgba(150,64,36,'; wrap(g, W, H, X, R() * H, r, g => { g.globalAlpha = 0.24; soft(g, r, col); }, false); g.restore(); }
   for (let i = 0; i < 90; i++) { const x = Math.round(R() * 8) * tw, y = R() * H; g.fillStyle = `rgba(${92 + R() * 40 | 0},${122 + R() * 40 | 0},56,.85)`; for (let j = 0; j < 5; j++) { g.beginPath(); g.ellipse(x + (R() - 0.5) * 9, y + (R() - 0.5) * 26, 2 + R() * 2.4, 3 + R() * 5, R() * 3, 0, TAU); g.fill(); } } // weeds in the joints
   const K = canvas(W - P, H), k = K.getContext('2d'); for (let i = 0; i < 8; i++) { k.fillStyle = i % 2 ? '#26262a' : '#e8b62c'; k.fillRect(0, i * H / 8, W - P, H / 8); } wearMask(k, W - P, H, R, 1500, 15); g.fillStyle = '#a79c8c'; g.fillRect(P, 0, W - P, H); g.drawImage(K, P, 0);
-  return finish(new THREE.CanvasTexture(c), 8);
+  h.save(); h.beginPath(); h.rect(P, 0, W - P, H); h.clip(); for (let i = 0; i < 60; i++) { h.save(); h.translate(P + T() * (W - P), T() * H); blob(h, 3 + T() * T() * 22, T); h.fillStyle = 'rgba(0,0,0,.35)'; h.fill(); h.restore(); } h.restore(); // knocked-off kerb corners
+  return { map: finish(new THREE.CanvasTexture(c), 8), normal: normalFrom(h, 3, { rgb: true }) };
 }
 export function grassMap() {
   const S = 1024, c = canvas(S, S), g = c.getContext('2d'), R = rng(9); g.fillStyle = '#86a457'; g.fillRect(0, 0, S, S);
@@ -143,12 +183,12 @@ export function noiseMap() {
   const t = new THREE.DataTexture(d, S, S, THREE.RGBAFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 2; t.needsUpdate = true; return _noise = t;
 }
 // Asphalt: the painted map plus world-space noise, so no two stretches of road look alike. lanes = false for junctions.
-export function asphaltMaterial(map, lanes) {
+export function asphaltMaterial({ map, normal }, lanes) {
   const m = new THREE.MeshLambertMaterial({ map });
   m.onBeforeCompile = sh => {
-    sh.uniforms.noiseTex = { value: noiseMap() };
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vGround;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = position.xz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D noiseTex; varying vec2 vGround;').replace('#include <map_fragment>', `
+    sh.uniforms.noiseTex = { value: noiseMap() }; sh.uniforms.slopeTex = { value: normal };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vGround;' + (lanes ? ' attribute vec2 along; varying vec2 vAlong;' : '')).replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = position.xz;' + (lanes ? ' vAlong = along;' : ''));
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D noiseTex, slopeTex; varying vec2 vGround;' + (lanes ? ' varying vec2 vAlong;' : '')).replace('#include <map_fragment>', `
       vec4 wide = texture2D(noiseTex, vGround / 97.0), mid = texture2D(noiseTex, vec2(0.8 * vGround.x + 0.6 * vGround.y, 0.8 * vGround.y - 0.6 * vGround.x) / 17.0);
       // two different stretches of the painted map, swapped along a ragged noise edge: hides the repeat
       float pick = smoothstep(0.47, 0.53, wide.r * 0.75 + mid.g * 0.25);
@@ -160,7 +200,13 @@ export function asphaltMaterial(map, lanes) {
       float px = length(fwidth(vGround)), near = 1.0 - smoothstep(0.009, 0.038, px);
       if (near > 0.0) { vec4 chip = texture2D(noiseTex, vGround / 0.46); float stone = 1.0 - smoothstep(0.35, 0.62, chip.b); // stone chips held in tar
         road *= mix(1.0, mix(0.7, 0.98 + 0.85 * chip.a * chip.a, stone), near * 0.8); }
-      diffuseColor.rgb *= road;`);
+      vec2 tilt = vec2(0.0); float bump = 1.0 - smoothstep(0.02, 0.09, px); // depth fades out before it could shimmer
+      if (bump > 0.0) {
+        vec2 a = texture2D(slopeTex, vMapUv).rg - 0.502, b = texture2D(slopeTex, ${lanes ? 'vec2(1.0 - vMapUv.x, vMapUv.y + 0.25)' : 'vec2(-vMapUv.y, vMapUv.x) + 0.37'}).rg - 0.502;
+        vec2 s = mix(a, ${lanes ? 'vec2(-b.x, b.y)' : 'vec2(b.y, -b.x)'}, pick) * 2.0 * bump;
+        tilt = ${lanes ? 's.x * vec2(vAlong.y, -vAlong.x) - s.y * vAlong' : 's'}; // slope along world x and z
+      }
+      diffuseColor.rgb *= road;`).replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(-tilt.x, 1.0, -tilt.y, 0.0)).xyz);');
   };
   m.customProgramCacheKey = () => 'asphalt' + lanes; return m;
 }

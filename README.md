@@ -45,6 +45,7 @@ A compact Nagpur with Wardha Road, Kamptee Road, Amravati Road, Inner Ring Road 
 - [three.js](https://threejs.org) r170; every model is built in code, nothing to download.
 - Cracked roads, old walls, tiles, grass and leaves are textures painted in code (`js/surfaces.js`).
 - Computed noise on the roads adds stone chips, light and dark tar, dust and worn lane paint, and hides the repeat of the road picture.
+- Normal maps drawn in code give depth to potholes, cracks, footpath tiles, windows, roof tiles and peeled paint. They fade out with distance to save speed.
 - Trees, lamps, stalls, string lights and people are drawn with GPU instancing (`js/instancing.js`).
 - Vehicles are smooth high-poly models (`js/shapes.js`, `js/vehicles.js`) with a lighter version for distance. Progress is in [REPORT.md](REPORT.md).
 - Plain HTML and JavaScript modules (`index.html` and `js/`), no build step, served as is by GitHub Pages.
