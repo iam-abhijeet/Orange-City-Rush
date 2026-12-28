@@ -13,6 +13,7 @@ import { Sfx } from './audio.js';
 import { SkyDome, MOODS, SKY } from './sky.js';
 import { MovingContacts } from './contact.js';
 import { Post } from './post.js';
+import { Beams } from './beams.js';
 import { onScreen } from './instancing.js';
 import { LANDMARKS, ORANGE_STALLS, LAKE, AREAS, CHAI, TRAFFIC_COPS, areaAt } from './map.js';
 import { PAINTS } from './vehicles.js';
@@ -63,7 +64,7 @@ class Game {
     const sc = this.sun.shadow.camera; sc.left = -45; sc.right = 45; sc.top = 45; sc.bottom = -45; sc.near = 1; sc.far = 260; this.sun.shadow.bias = -0.0003; this.sun.shadow.normalBias = 0.04;
     this.sunDir = SKY.sun.value;
     this.skyDome = new SkyDome(this.renderer, s, MOBILE ? 1024 : 2048); this.sky = this.skyDome.mesh; this.setMood(this.mood);
-    this.wheels = new Wheels(s, 150); this.effects = new Effects(s); this.contacts = new MovingContacts(s);
+    this.wheels = new Wheels(s, 150); this.effects = new Effects(s); this.contacts = new MovingContacts(s); this.beams = new Beams(s);
     // blob shadow for low quality
     const blobTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(0,0,0,.45)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
     this.blob = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.4).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false })); this.blob.renderOrder = 1; s.add(this.blob);
@@ -187,6 +188,7 @@ class Game {
     this.fpsWin.push(dt); if (this.fpsWin.length < 90) return;
     const avg = this.fpsWin.reduce((a, b) => a + b, 0) / this.fpsWin.length; const fps = 1 / avg; this.fpsWin.length = 0;
     const target = MOBILE ? 30 : 50;
+    if (fps < 50 && this.beams.on && this.q > 0 && SKY.lamps.value > 0) { if (++this.lowCount >= 2) { this.beams.on = false; this.lowCount = 0; } return; } // headlight beams are the first thing to go
     if (fps < target - 3 && this.q > 0) { this.lowCount++; if (this.lowCount >= 2) { this.q--; this.lowCount = 0; this.applyQuality(); this.hud.feed(`Graphics set to ${QUALITY[this.q].name} for smoother play`, this.time); } }
     else { this.lowCount = 0; if (fps > (MOBILE ? 55 : 59) && this.q < (MOBILE ? 1 : 2) && this.time > 30 && !this.raisedOnce) { this.raisedOnce = true; this.q++; this.applyQuality(); } }
   }
@@ -226,6 +228,7 @@ class Game {
     if (this.state === 'select') for (const r of this.rigs) C.person(r.root.position.x, Math.max(0.05, r.root.position.y) + 0.035, r.root.position.z, 0, 0);
     else if (this.player && !this.player.vehicle) { const p = this.player; C.person(p.x, Math.max(0.05, p.lift || 0) + 0.035, p.z, p.y, p.heading); }
     C.end();
+    this.beams.update(this.allVehicles(), eye, this.col, onScreen, this.time, this.q > 0 && this.beams.on);
   }
   titleCam(dt) { this.time += dt; const a = this.time * 0.05; this.camera.position.set(Math.cos(a) * 140, 70, Math.sin(a) * 140); this.camera.lookAt(0, 0, 0); }
   updateSelect(dt) {

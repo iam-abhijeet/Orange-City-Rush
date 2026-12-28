@@ -301,3 +301,32 @@ Triangles and draw calls of the main picture are the same. The new shadow caster
 **Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions. Collision map identical. Loading with the real game loop: 0 errors. Switching the sky several times: number of textures stays the same, 0 errors. Pictures checked in both skies on High, and at night on Medium and Low.
 
 **Not tested:** real iPhone or PC FPS and memory, high dynamic range drawing on a real iPhone (if the phone does not support it, the game draws without glow), touch on a real phone, full 3-minute rounds.
+
+## Step 12: volumetric headlight beams (built, waiting for approval)
+
+**Changed**
+- Every vehicle with a driver has visible light beams in the damp air (`js/beams.js`): two for cars and police, one for autos and bikes. They reach 19 m, are thick near the lamp and thin at the edge, with slowly drifting mist inside.
+- The road in front of the vehicle is lit, up to the same distance.
+- Beam and road light stop at a wall instead of shining through the house.
+- Strong at night, faint in the monsoon evening.
+- As asked, beams go first when the game is slow: with automatic quality, below 50 FPS the beams switch off, and only after that the whole quality goes down.
+
+**Not changed**
+- Headlights do not light walls, people or other vehicles, only air and road.
+- Where the light of three or four vehicles falls on the same spot, the road turns almost white.
+- Low quality has no beams.
+
+**Benchmark** (1280x720, software rendering on a cloud CPU with no graphics card)
+
+Same place, player driving at night with three other vehicles ahead, beams switched off and on in turn, 11 frames each:
+
+| Quality | FPS off / on | Frame ms off / on |
+|---|---|---|
+| Medium (phone) | 2.5 / 2.4 | 396 / 416 (+5%) |
+| High (PC) | 2.3 / 2.2 | 432 / 454 (+5%) |
+
+In the usual 4 places, where few headlights are in view, the evening result is within 2% of step 11. Beams add 2 draw calls. These numbers do not predict FPS on a phone or PC.
+
+**Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions. Collision map identical. Loading with the real game loop and switching the sky: 0 errors. Automatic quality with a pretended 24 FPS: beams off first, then Low; with a pretended 58 FPS: nothing changes.
+
+**Not tested:** real iPhone or PC FPS, how the beams look in motion on a real screen, touch on a real phone, full 3-minute rounds.
