@@ -163,7 +163,7 @@ The heaviest case is a view filled with road: 220 to 283 ms on Medium, 300 to 34
 
 **Not tested:** real iPhone or PC FPS and memory, touch on a real phone, full 3-minute rounds.
 
-## Step 7: PBR materials (built, waiting for approval)
+## Step 7: PBR materials (approved)
 
 **Changed**
 - Every part of a vehicle now carries its own roughness, metal and clear-coat values (`pbrMaterial` and `setSurfaces` in `js/gloss.js`, the parts table `MADE_OF` in `js/vehicles.js`).
