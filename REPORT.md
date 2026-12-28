@@ -84,7 +84,7 @@ Trees, lamps and stalls stay where they were; the collision map is identical bef
 
 **Not tested:** real iPhone or PC FPS and memory, touch on a real phone, full 3-minute rounds.
 
-## Step 4: procedural noise (built, waiting for approval)
+## Step 4: procedural noise (approved)
 
 **Changed**
 - Roads and junctions now mix computed noise into the painted asphalt (`noiseMap` and `asphaltMaterial` in `js/surfaces.js`). The noise is worked out once at load and follows the world position.
