@@ -394,7 +394,7 @@ The cloud machine was noisy today: single places moved by up to 22% in both dire
 
 **Not tested:** real iPhone or PC FPS, how rain and smoke move on a real screen, touch on a real phone, full 3-minute rounds.
 
-## Step 15: motion blur (built, waiting for approval)
+## Step 15: motion blur (approved)
 
 **Changed**
 - When you drive fast, road, houses, trees and people smear along the direction they pass (`js/blur.js`). It starts at about 40 km/h and is full at about 86 km/h. Things nearby smear most, the far end of the street and the sky stay sharp.
