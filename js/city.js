@@ -6,7 +6,8 @@ import { R, rng, mat, Batch, bake, merge, segDist, clamp, blobGeo, taperTube, TA
 import { gridGeo, flip, tube } from './shapes.js';
 import { Field, setView } from './instancing.js';
 import { NODES, SEGS, GRAPH, ROADS, AREAS, LANDMARKS, LAKE, ORANGE_STALLS, CHAI, METRO, METRO_STATIONS, WORLD, nodeWidth, nearestRoad, areaAt, inLake } from './map.js';
-import { facadeAtlas, roadTexture, groundTexture, pavingTexture, SignAtlas, textPlate } from './textures.js';
+import { roadMap, junctionMap, wallAgeMap, pavingMap, grassMap, wearMap, leafMap, barkMap, projected } from './surfaces.js';
+import { facadeAtlas, SignAtlas, textPlate } from './textures.js';
 
 // ---------------- colliders ----------------
 export class Colliders {
@@ -105,25 +106,33 @@ function obbOverlap(x, z, hw, hd, ang, o) {
 }
 
 // ---------------- materials ----------------
-function buildingMaterial(atlas) {
+function buildingMaterial(atlas, age) {
   const m = new THREE.MeshLambertMaterial({ map: atlas });
   m.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 color; attribute vec2 aoff; varying vec3 vTint; varying vec2 vAoff;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTint = color; vAoff = aoff;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vTint; varying vec2 vAoff;')
+    sh.uniforms.ageTex = { value: age };
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPos; attribute vec3 color; attribute vec2 aoff; varying vec3 vTint; varying vec2 vAoff;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPos = position; vTint = color; vAoff = aoff;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D ageTex; varying vec3 vPos; varying vec3 vTint; varying vec2 vAoff;')
       .replace('#include <map_fragment>', `
         vec2 fu = fract(vMapUv);
         vec2 cuv = vAoff + 0.5 * (0.012 + fu * 0.976);
         vec4 texelColor = textureGrad(map, cuv, dFdx(vMapUv) * 0.49, dFdy(vMapUv) * 0.49);
-        float wall = step(0.75, texelColor.a);
-        diffuseColor.rgb *= mix(texelColor.rgb, texelColor.rgb * vTint, wall);
+        bool flatTop = vAoff.x > 0.7; if (flatTop) texelColor = vec4(0.82, 0.8, 0.76, 1.0); // roof slabs and plain strips
+        float wall = smoothstep(0.6, 0.9, texelColor.a);
+        bool office = vAoff.x > 0.4 && vAoff.y > 0.4, tiles = vAoff.x > 0.4 && !flatTop && !office;
+        // old paint: 4 bays x 4 floors of stains, streaks, peeled plaster and brick
+        vec2 auv = flatTop ? vPos.xz / 13.0 : tiles ? vMapUv / vec2(5.0, 6.0) : vMapUv * 0.25;
+        vec4 age = texture2D(ageTex, auv); float worn = age.a * (office ? 0.3 : tiles ? 0.45 : 1.0);
+        vec3 paint = texelColor.rgb * vTint; vec3 aged = mix(paint, age.rgb * (0.45 + 0.55 * texelColor.rgb), worn);
+        diffuseColor.rgb *= mix(texelColor.rgb * (1.0 - 0.1 * worn), aged, wall);
+        if (!flatTop && !tiles) { float g = 1.0 - smoothstep(0.0, 1.5, vPos.y + (age.a - 0.3) * 1.2); diffuseColor.rgb *= mix(vec3(1.0), vec3(0.56, 0.52, 0.42), g * (office ? 0.5 : 0.85)); } // splash-back dirt at street level
       `);
   };
-  m.customProgramCacheKey = () => 'bldg1';
+  m.customProgramCacheKey = () => 'bldg2';
   return m;
 }
 
-const AO = { res: [0, 0.5], office: [0.5, 0.5], shop: [0, 0], plain: [0.5, 0] };
+const AO = { res: [0, 0.5], office: [0.5, 0.5], shop: [0, 0], roof: [0.5, 0], plain: [0.9, 0] };
 const PASTEL = ['#ffd9b3', '#fbe7a1', '#cfe8d0', '#bfe0f0', '#f6c6c0', '#e5d4f2', '#fff1dc', '#f7d0a1', '#d8ecb8', '#f2b8a2', '#cde1f7', '#ffe7c4'];
 const SHOPS = [['Orange City Sweets', '#e8591a'], ['Santra Juice Centre', '#ff8f2e'], ['Tarri Poha Corner', '#c0392b'], ['Saoji Bhojnalaya', '#8e2d1e'], ['Mobile Point', '#1d6fb8'], ['Gupta Cloth Store', '#7b3fa0'], ['Chai Tapri', '#2f6b3a'], ['Sitabuldi Electronics', '#155e75'], ['Laxmi Jewellers', '#b8860b'], ['Kapda Bazaar', '#a0306a'], ['Shree Medicals', '#16824a'], ['Vada Pav House', '#d35400'], ['Book Depot', '#34495e'], ['Shoe Palace', '#9b2335'], ['Photo Studio', '#2c3e50'], ['Pan Bhandar', '#228b22'], ['Kirana Store', '#b03a2e'], ['Cyber Cafe', '#1f618d']];
 
@@ -211,17 +220,20 @@ export class City {
     const step = async (msg, p) => { progress(msg, p); await new Promise(r => setTimeout(r, 0)); };
     this.atlas = facadeAtlas(); this.signs = new SignAtlas();
     this.mat = {
-      bldg: buildingMaterial(this.atlas),
-      props: new THREE.MeshLambertMaterial({ vertexColors: true }),
-      road: new THREE.MeshLambertMaterial({ map: roadTexture() }),
-      ground: new THREE.MeshLambertMaterial({ map: groundTexture() }),
-      pave: new THREE.MeshLambertMaterial({ map: pavingTexture(), vertexColors: true }),
+      bldg: buildingMaterial(this.atlas, wallAgeMap()),
+      props: projected(wearMap(), { size: 3.6, strength: 0.85 }),
+      leaf: projected(leafMap(), { size: 1.5, blend: true, strength: 0.75, vertexColors: false }),
+      bark: projected(barkMap(), { size: [0.8, 1.6], blend: true, strength: 0.9 }),
+      road: new THREE.MeshLambertMaterial({ map: roadMap() }),
+      junction: new THREE.MeshLambertMaterial({ map: junctionMap() }),
+      ground: new THREE.MeshLambertMaterial({ map: grassMap() }),
+      pave: new THREE.MeshLambertMaterial({ map: pavingMap() }),
     };
     this.mat.ground.map.repeat.set(60, 60);
-    const leaf = new THREE.MeshLambertMaterial({ color: 0xffffff }), P = this.mat.props;
+    const { leaf, bark, props: P } = this.mat;
     this.f = {
       crown: new Field(this.group, 'crown', [{ to: 20, meshes: [0, 1, 2].map(k => ({ geo: crownGeo(k, [8, 6, 6, 5, 5, 5]), material: leaf, tint: true, shadow: true, variant: k })) }, { to: 48, meshes: [0, 1, 2].map(k => ({ geo: crownGeo(k, [4, 3, 3, 3, 3, 3]), material: leaf, tint: true, shadow: true, variant: k })) }, { to: 120, meshes: [{ geo: crownGeo(0, [2, 1, 1, 1]), material: leaf, tint: true, shadow: true }] }, { to: 420, meshes: [{ geo: crownGeo(0, [1, 0, 0]), material: leaf, tint: true }] }], { radius: 3.6, height: 4.5 }),
-      trunk: new Field(this.group, 'trunk', [{ to: 42, meshes: [{ geo: trunkGeo(true), material: P, shadow: true }] }, { to: 200, meshes: [{ geo: trunkGeo(false), material: P, shadow: true }] }], { radius: 2.6, height: 2 }),
+      trunk: new Field(this.group, 'trunk', [{ to: 42, meshes: [{ geo: trunkGeo(true), material: bark, shadow: true }] }, { to: 200, meshes: [{ geo: trunkGeo(false), material: bark, shadow: true }] }], { radius: 2.6, height: 2 }),
       lamp: new Field(this.group, 'lamp', [{ to: 45, meshes: [{ geo: lampGeo(true), material: P, shadow: true }] }, { to: 300, meshes: [{ geo: lampGeo(false), material: P, shadow: true }] }], { radius: 4, height: 3.5 }),
       santra: new Field(this.group, 'santra', [{ to: 40, meshes: [{ geo: this.santraGeo(true), material: P, shadow: true }] }, { to: 320, meshes: [{ geo: this.santraGeo(false), material: P, shadow: true }] }], { radius: 2.4, height: 2 }),
       chai: new Field(this.group, 'chai', [{ to: 40, meshes: [{ geo: this.chaiGeo(true), material: P, shadow: true }] }, { to: 320, meshes: [{ geo: this.chaiGeo(false), material: P, shadow: true }] }], { radius: 2.6, height: 2 }),
@@ -248,17 +260,18 @@ export class City {
 
   buildGround() {
     const g = new THREE.PlaneGeometry(WORLD * 2.6, WORLD * 2.6); g.rotateX(-Math.PI / 2);
-    const m = new THREE.Mesh(g, this.mat.ground); m.receiveShadow = true; m.name = 'ground'; this.group.add(m);
+    const m = new THREE.Mesh(g, this.mat.ground); m.receiveShadow = true; m.name = 'ground'; m.renderOrder = 4; this.group.add(m); // big flat layers are drawn last, so nothing hidden under them is shaded
     // perimeter tree wall
     for (let i = 0; i < 4; i++) for (let t = -WORLD; t <= WORLD; t += 14) {
       const e = WORLD + 6 + this.R() * 10; const [x, z] = [[t, -e], [e, t], [t, e], [-e, t]][i]; this.tree(x, z, 1.4 + this.R() * 0.6, false);
     }
   }
   buildRoads() {
-    const rb = new Batch(), sb = this.sideBatch = new Batch();
+    const rb = new Batch(), jb = new Batch(), pb = new Batch(), sb = this.sideBatch = new Batch();
+    const slab = (w, h, L, u0, u1) => { const g = new THREE.BoxGeometry(w, h, L), uv = g.attributes.uv, p = g.attributes.position, n = g.attributes.normal; for (let i = 0; i < uv.count; i++) { const side = Math.abs(n.getX(i)) > 0.5; uv.setXY(i, u0 + (u1 - u0) * (side ? (p.getY(i) + h / 2) / Math.max(w, h) : p.getX(i) / w + 0.5), p.getZ(i) / 6.4); } return g; };
     for (const s of SEGS) {
       const g = new THREE.PlaneGeometry(s.w, s.len, 1, 1); g.rotateX(-Math.PI / 2);
-      const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i), uv.getY(i) * s.len / 14);
+      const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i), uv.getY(i) * s.len / 28);
       const ang = Math.atan2(s.dx, s.dz);
       rb.add(g, mat((s.ax + s.bx) / 2, 0.03, (s.az + s.bz) / 2, 0, ang, 0));
       // sidewalks
@@ -266,8 +279,8 @@ export class City {
       if (L > 2) for (const side of [-1, 1]) {
         const off = s.w / 2 + 1.6; const nx = s.dz * side, nz = -s.dx * side; const mid = ta + L / 2;
         const cx = s.ax + s.dx * mid + nx * off, cz = s.az + s.dz * mid + nz * off;
-        sb.add(G.box, mat(cx, 0.08, cz, 0, ang, 0, 3.2, 0.16, L), '#d7cfc2');
-        sb.add(G.box, mat(cx - nx * 1.55, 0.09, cz - nz * 1.55, 0, ang, 0, 0.22, 0.2, L), '#ece6da');
+        pb.add(slab(3.2, 0.16, L, 0.002, 0.798), mat(cx, 0.08, cz, 0, ang, 0));
+        pb.add(slab(0.24, 0.22, L, 0.82, 0.98), mat(cx - nx * 1.55, 0.09, cz - nz * 1.55, 0, ang, 0));
         // lamps every 34 m on outer edge
         for (let t = ta + 6; t < s.len - tb - 4; t += 34) this.lampSpots.push([s.ax + s.dx * t + nx * (s.w / 2 + 0.5), s.az + s.dz * t + nz * (s.w / 2 + 0.5), Math.atan2(-nx, -nz), side, s, t]);
         // trees along outer edge of sidewalk
@@ -278,8 +291,8 @@ export class City {
       if (GRAPH[k].length < 2) continue;
       const r = nodeWidth(k) / 2 + 1.2; const g = new THREE.CircleGeometry(r, 28); g.rotateX(-Math.PI / 2);
       const uv = g.attributes.uv; const p = g.attributes.position; const [x, z] = NODES[k];
-      for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.22 + 0.2 * (p.getX(i) / r * 0.5 + 0.5), (p.getZ(i) + z) / 14);
-      rb.add(g, mat(x, 0.05, z));
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, (p.getX(i) + x) / 11, (p.getZ(i) + z) / 11);
+      jb.add(g, mat(x, 0.05, z));
     }
     // zebra crossings around busy junctions
     for (const k of ['Z0', 'W1', 'W2', 'A1', 'C1', 'K1', 'D1', 'S1']) for (const e of GRAPH[k]) {
@@ -287,8 +300,10 @@ export class City {
       const d = nodeWidth(k) / 2 + 3; const ang = Math.atan2(dx, dz); const px = -dz, pz = dx;
       for (let i = -s.w / 2 + 1; i < s.w / 2 - 0.5; i += 1.4) sb.add(G.box, mat(x + dx * d + px * i, 0.06, z + dz * d + pz * i, 0, ang, 0, 0.7, 0.02, 3), '#f6f3ea');
     }
-    const rg = rb.build(); const rm = new THREE.Mesh(rg, this.mat.road); rm.receiveShadow = true; rm.name = 'roads'; this.group.add(rm);
+    const rg = rb.build(); const rm = new THREE.Mesh(rg, this.mat.road); rm.receiveShadow = true; rm.name = 'roads'; rm.renderOrder = 3; this.group.add(rm);
     rm.material.polygonOffset = true; rm.material.polygonOffsetFactor = -1; rm.material.polygonOffsetUnits = -2;
+    const jm = new THREE.Mesh(jb.build(), this.mat.junction); jm.receiveShadow = true; jm.name = 'junctions'; jm.renderOrder = 2; this.group.add(jm); jm.material.polygonOffset = true; jm.material.polygonOffsetFactor = -1; jm.material.polygonOffsetUnits = -2;
+    const pm = new THREE.Mesh(pb.build(), this.mat.pave); pm.receiveShadow = true; pm.name = 'footpaths'; pm.renderOrder = 1; this.group.add(pm);
     const sm = new THREE.Mesh(sb.build(), this.mat.props); sm.receiveShadow = true; sm.name = 'sidewalks'; this.group.add(sm);
     for (const [x, z, ang] of this.lampSpots) {
       this.f.lamp.add(mat(x, 0, z, 0, ang, 0), { lift: 3.5 });
@@ -352,15 +367,19 @@ export class City {
     const FH = 3.2, GH = shop ? 3.8 : 0; const H = GH + floors * FH;
     const tint = new THREE.Color(office ? R.pick(['#e8f0f4', '#f4ede2', '#dfe8e8']) : R.pick(PASTEL));
     const M = mat(cx, 0, cz, 0, a, 0); const rad = office ? 1.4 : 0.6;
-    if (shop) c.b.add(wallGeo(w, d, rad, 0, GH, GH), M, tint, { aoff: AO.shop });
-    c.b.add(wallGeo(w, d, rad, GH, H, FH, office ? 3 : 3.5), M, tint, { aoff: office ? AO.office : AO.res });
+    const k = this.buildings.length, shift = g => { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) + (k * 7 % 4), uv.getY(i) + (k * 5 % 4)); return g; }; // whole bays, so windows stay put but the wear differs per building
+    if (shop) c.b.add(shift(wallGeo(w, d, rad, 0, GH, GH)), M, tint, { aoff: AO.shop });
+    c.b.add(shift(wallGeo(w, d, rad, GH, H, FH, office ? 3 : 3.5)), M, tint, { aoff: office ? AO.office : AO.res });
     if (GH) c.b.add(wallGeo(w, d, rad, GH - 0.001, GH + 0.001, 1), M, tint, { aoff: AO.plain }); // seam filler
     const dark = tint.clone().multiplyScalar(0.82);
     const P = (geo, lm, col) => c.p.add(geo, M.clone().multiply(lm), col);
     if (bung) { // terracotta pitched roof
       const sh = new THREE.Shape(); sh.moveTo(-d / 2 - 0.8, 0); sh.lineTo(d / 2 + 0.8, 0); sh.lineTo(0, Math.min(3.2, d * 0.28)); sh.closePath();
       const rg = new THREE.ExtrudeGeometry(sh, { depth: w + 1.2, bevelEnabled: false }); rg.translate(0, 0, -(w + 1.2) / 2); rg.rotateY(Math.PI / 2);
-      P(rg, mat(0, H, 0), R.pick(['#c4552d', '#b54a2a', '#d0653a']));
+      const rc = R.pick(['#c4552d', '#b54a2a', '#d0653a']); P(rg, mat(0, H, 0), rc);
+      const rh = Math.min(3.2, d * 0.28), run = d / 2 + 0.8, sl = Math.hypot(rh, run), pitch = Math.atan2(rh, run); // clay tiles on both slopes
+      for (const m of [0, Math.PI]) { const tg = new THREE.PlaneGeometry(w + 1.3, sl + 0.1); const uv = tg.attributes.uv; for (let i = 0; i < 4; i++) uv.setXY(i, uv.getX(i) * (w + 1.3) / 1.7 + k % 5, uv.getY(i) * sl / 1.5); c.b.add(tg, M.clone().multiply(mat(0, H + 0.04, 0, 0, m, 0)).multiply(mat(0, rh / 2, run / 2, pitch - Math.PI / 2, 0, 0)), new THREE.Color(rc).multiplyScalar(1.25), { aoff: AO.roof }); }
+      P(new THREE.CylinderGeometry(0.16, 0.16, w + 1.35, 10).rotateZ(Math.PI / 2), mat(0, H + rh + 0.02, 0), rc);
       P(G.rbox, mat(0, H - 0.1, 0, 0, 0, 0, w + 0.4, 0.25, d + 0.4), '#f4efe6');
       // porch columns
       for (const px of [-w / 2 + 1, w / 2 - 1]) P(G.cyl, mat(px, 1.4, d / 2 + 1.6, 0, 0, 0, 0.35, 2.8, 0.35), '#ffffff');

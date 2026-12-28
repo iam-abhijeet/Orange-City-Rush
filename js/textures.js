@@ -15,8 +15,8 @@ function rr(g, x, y, w, h, r) { g.beginPath(); g.roundRect ? g.roundRect(x, y, w
 // Facade atlas: 2x2 cells of 256px, each one tileable bay (3.5 m) x floor (3.2 m).
 // alpha >= 0.9 means "wall, tint me"; alpha ~0.5 means "keep colour" (glass, frames).
 export function facadeAtlas() {
-  const S = 256, c = canvas(S * 2, S * 2), m = canvas(S * 2, S * 2);
-  const g = c.getContext('2d'), k = m.getContext('2d');
+  const S = 256, Q = 2, c = canvas(S * 2 * Q, S * 2 * Q), m = canvas(S * 2 * Q, S * 2 * Q); // drawn in 256 px units at double resolution
+  const g = c.getContext('2d'), k = m.getContext('2d'); g.scale(Q, Q); k.scale(Q, Q);
   const R = rng(7);
   g.fillStyle = '#f4efe6'; g.fillRect(0, 0, S * 2, S * 2);
   k.fillStyle = '#fff'; k.fillRect(0, 0, S * 2, S * 2);
@@ -47,45 +47,25 @@ export function facadeAtlas() {
     dark(x0 + 14, y0 + 70, S - 28, 3, '#6c7276');
     dark(x0, y0 + 20, S, 40, '#e8e0d0'); // sign band (signs overlay)
   }
-  // cell 3 (1,1): plain plaster (roofs, side walls)
-  { const x0 = S, y0 = S; g.fillStyle = 'rgba(0,0,0,.05)'; for (let i = 0; i < 40; i++) g.fillRect(x0 + R() * S, y0 + R() * S, 30, 1); }
+  // cell 3 (1,1): scalloped clay roof tiles
+  { const x0 = S, y0 = S; g.save(); g.beginPath(); g.rect(x0, y0, S, S); g.clip(); g.fillStyle = '#6d6058'; g.fillRect(x0, y0, S, S);
+    for (let row = 6; row >= -1; row--) for (let i = 0; i < 9; i++) { const w = S / 8, h = S / 6, x = x0 + i * w - (row & 1 ? w / 2 : 0), y = y0 + row * h, v = 176 + ((i % 8) * 37 + (row + 6) % 6 * 53) % 64 | 0; const gr = g.createLinearGradient(x, 0, x + w, 0); gr.addColorStop(0, `rgb(${v * .62 | 0},${v * .6 | 0},${v * .58 | 0})`); gr.addColorStop(.4, `rgb(${v},${v},${v})`); gr.addColorStop(1, `rgb(${v * .66 | 0},${v * .64 | 0},${v * .62 | 0})`); g.fillStyle = gr; g.beginPath(); g.moveTo(x + 1, y - 4); g.lineTo(x + w - 1, y - 4); g.lineTo(x + w - 1, y + h * .8); g.quadraticCurveTo(x + w / 2, y + h * 1.32, x + 1, y + h * .8); g.closePath(); g.fill(); g.strokeStyle = 'rgba(40,26,20,.6)'; g.lineWidth = 1.6; g.stroke(); } g.restore(); }
+  // rust and rain marks below the window grill, scratches on frames and shutter
+  for (let i = 0; i < 9; i++) { const x = 60 + R() * 136, l = 14 + R() * 38, gr = g.createLinearGradient(0, 188, 0, 188 + l); gr.addColorStop(0, `rgba(118,70,38,${.25 + R() * .3})`); gr.addColorStop(1, 'rgba(118,70,38,0)'); g.fillStyle = gr; g.fillRect(x, 188, 1.5 + R() * 4, l); }
+  for (let i = 0; i < 130; i++) { g.fillStyle = R() < .5 ? 'rgba(110,62,34,.4)' : 'rgba(40,40,42,.3)'; g.fillRect(16 + R() * 224, S + 70 + R() * 80, 1 + R() * 9, 1 + R() * 3); }
   // combine mask into alpha
-  const id = g.getImageData(0, 0, S * 2, S * 2), md = k.getImageData(0, 0, S * 2, S * 2).data;
+  const id = g.getImageData(0, 0, S * 2 * Q, S * 2 * Q), md = k.getImageData(0, 0, S * 2 * Q, S * 2 * Q).data;
   for (let i = 0; i < id.data.length; i += 4) id.data[i + 3] = md[i] > 128 ? 255 : 128;
   g.putImageData(id, 0, 0);
   const t = tex(c, false, 8); t.premultiplyAlpha = false; return t;
 }
 
-export function roadTexture() {
-  const c = canvas(256, 512), g = c.getContext('2d'); const R = rng(3);
-  g.fillStyle = '#5b5d63'; g.fillRect(0, 0, 256, 512);
-  for (let i = 0; i < 9000; i++) { const v = 70 + R() * 50 | 0; g.fillStyle = `rgba(${v},${v},${v + 4},.5)`; g.fillRect(R() * 256, R() * 512, 2, 2); }
-  for (let i = 0; i < 14; i++) { g.fillStyle = 'rgba(30,30,34,.18)'; g.beginPath(); g.ellipse(R() * 256, R() * 512, 10 + R() * 30, 6 + R() * 16, R() * 3, 0, 7); g.fill(); }
-  g.fillStyle = '#f4f1e8'; g.fillRect(10, 0, 6, 512); g.fillRect(240, 0, 6, 512);
-  g.fillStyle = '#f7d24a'; g.fillRect(124, 30, 8, 200); g.fillRect(124, 286, 8, 200);
-  return tex(c, true, 8);
-}
-export function groundTexture() {
-  const c = canvas(512, 512), g = c.getContext('2d'); const R = rng(9);
-  g.fillStyle = '#8fb162'; g.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 260; i++) { const x = R() * 512, y = R() * 512, r = 10 + R() * 50; const gr = g.createRadialGradient(x, y, 0, x, y, r); const c1 = R() < .5 ? 'rgba(120,150,70,.35)' : 'rgba(176,170,100,.3)'; gr.addColorStop(0, c1); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); }
-  for (let i = 0; i < 6000; i++) { g.fillStyle = R() < .5 ? 'rgba(70,110,40,.35)' : 'rgba(190,200,120,.3)'; g.fillRect(R() * 512, R() * 512, 1.5, 3); }
-  // seamless: copy edges blended — cheap approach, draw wrapped
-  return tex(c, true, 8);
-}
-export function pavingTexture() {
-  const c = canvas(256, 256), g = c.getContext('2d'); const R = rng(5);
-  g.fillStyle = '#cfc6b8'; g.fillRect(0, 0, 256, 256);
-  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { const v = 190 + R() * 30 | 0; g.fillStyle = `rgb(${v},${v - 8},${v - 18})`; g.fillRect(x * 32 + 1, y * 32 + 1, 30, 30); }
-  return tex(c, true, 4);
-}
-
 // Signboard atlas: slots of 512x128 (4 columns, 16 rows).
 export class SignAtlas {
   constructor() { this.c = canvas(2048, 2048); this.g = this.c.getContext('2d'); this.n = 0; this.g.fillStyle = '#888'; this.g.fillRect(0, 0, 2048, 2048); }
-  slot(h = 1) { // rows 0..11: 48 normal slots; rows 12..15: 8 double-height slots
-    if (h > 1) { const t = this.t = (this.t ?? -1) + 1; return { x: (t % 4) * 512, y: (12 + 2 * Math.floor(t / 4)) * 128, w: 512, h: 256 }; }
-    const col = this.n % 4, row = Math.floor(this.n / 4) % 12; this.n += 1;
+  slot(h = 1) { // rows 0..13: 56 normal slots; rows 14..15: 4 double-height slots
+    if (h > 1) { const t = this.t = (this.t ?? -1) + 1; return { x: (t % 4) * 512, y: 14 * 128, w: 512, h: 256 }; }
+    const col = this.n % 4, row = Math.floor(this.n / 4) % 14; this.n += 1;
     return { x: col * 512, y: row * 128, w: 512, h: 128 };
   }
   uv(s) { return [s.x / 2048, 1 - (s.y + s.h) / 2048, s.w / 2048, s.h / 2048]; }

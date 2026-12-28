@@ -59,3 +59,27 @@ Trees, lamps and stalls stay where they were; the collision map is identical bef
 **Not tested:** real iPhone or PC FPS, touch on a real phone, full 3-minute rounds.
 
 **Still to come:** the bulbs are plain bright colours. They start to glow in step 11 (bloom).
+
+## Step 3: texture mapping (built, waiting for approval)
+
+**Changed** (all textures are painted in code in `js/surfaces.js`, nothing to download)
+- Road: cracked asphalt, tar repair patches, oil stains, wheel tracks, dusty edges and chipped lane paint. Junctions have their own asphalt, so the old stretched streaks are gone.
+- Old painted walls: rain streaks, damp stains, peeling paint with plaster and brick below, cracks, rust under window grills, dirt at street level. The wear is shifted per building.
+- Tiled footpath with weeds and broken tiles, worn black and yellow kerbs, clay tiles on sloped roofs, new grass.
+- Leaves on trees, bark on trunks, light wear on concrete, wood and cloth.
+- Bug fixed: there were more signs than sign slots, so some boards showed the wrong text (High Court said "Garage"). Every board now has its own slot.
+
+**Not changed:** vehicles and people. Vehicle paint and chrome come in step 7.
+
+**Benchmark** (average of the same 4 places as step 2; 1280x720, software rendering on a cloud CPU with no graphics card)
+
+| Quality | FPS before / after | Frame ms before / after | Triangles before / after | Draw calls before / after |
+|---|---|---|---|---|
+| Medium (phone) | 5.1 / 4.5 | 198 / 221 | 251k / 253k | 129 / 131 |
+| High (PC) | 3.8 / 3.6 | 263 / 280 | 298k / 301k | 129 / 131 |
+
+"Before" is step 2. The first version was much slower (phone 356 ms), so texture filtering was made lighter and the ground, roads and sky are now drawn last. Texture memory grew from about 26 MB to about 65 MB (estimate). City loading took 0.7 s before and 1.0 s after on this computer, measured before the speed fixes. These numbers do not predict FPS on a phone or PC.
+
+**Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions.
+
+**Not tested:** real iPhone or PC FPS and memory, touch on a real phone, full 3-minute rounds.

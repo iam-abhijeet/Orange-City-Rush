@@ -57,7 +57,7 @@ class Game {
       vertexShader: 'varying vec3 vp; void main(){ vp = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
       fragmentShader: 'uniform vec3 top, mid, hor, sun; varying vec3 vp; void main(){ float h = vp.y; vec3 c = mix(hor, mid, smoothstep(0.0, 0.18, h)); c = mix(c, top, smoothstep(0.18, 0.7, h)); float sd = max(dot(vp, sun), 0.0); c += vec3(1.0,0.8,0.5) * (pow(sd, 300.0) * 1.4 + pow(sd, 8.0) * 0.35); gl_FragColor = vec4(c, 1.0);\n#include <colorspace_fragment>\n}'
     }));
-    sky.renderOrder = -1; sky.frustumCulled = false; this.sky = sky; s.add(sky);
+    sky.renderOrder = 5; sky.frustumCulled = false; this.sky = sky; s.add(sky);
     // soft clouds
     const cg = []; const R = rng(4); const cl = new THREE.Group();
     for (let i = 0; i < 14; i++) { const a = R() * Math.PI * 2, r = 220 + R() * 80; const c = new THREE.Group(); for (let k = 0; k < 4; k++) { const m = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 2), new THREE.MeshBasicMaterial({ color: R() < 0.5 ? 0xffc2a8 : 0xffd6b8, fog: false })); m.position.set(k * 9 - 13 + R() * 4, R() * 3, R() * 6); m.scale.set(10 + R() * 6, 4 + R() * 3, 8 + R() * 4); c.add(m); } c.position.set(Math.cos(a) * r, 45 + R() * 45, Math.sin(a) * r); cl.add(c); }
