@@ -38,6 +38,7 @@ class Game {
     this.state = 'title'; this.time = 0; this.char = 0; this.frameMs = []; this.forced = null;
     this.setupScene(); this.bindUI(); this.resize(); addEventListener('resize', () => this.resize()); addEventListener('orientationchange', () => setTimeout(() => this.resize(), 200));
     document.addEventListener('visibilitychange', () => { if (document.hidden && this.state === 'play') this.pause(true); });
+    Vehicle.view(this.camera);
     this.last = performance.now(); requestAnimationFrame(t => this.frame(t));
   }
   // ---------------- scene ----------------
@@ -175,7 +176,7 @@ class Game {
     if (this.city) {
       this.city.setShadows(Q.shadow === 2); this.peds.renderer.setShadows(Q.shadow > 0);
       this.peds.setCount(Q.npc); this.traffic.setCount(Q.traffic); this.policeMax = Q.police;
-      this.blob.visible = Q.shadow === 0; this.wheels.tyre.castShadow = this.wheels.hub.castShadow = Q.shadow > 0;
+      this.blob.visible = Q.shadow === 0; this.wheels.setShadows(Q.shadow > 0);
     }
     this.renderer.shadowMap.needsUpdate = true;
   }

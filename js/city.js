@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { R, rng, mat, Batch, bake, merge, segDist, clamp, blobGeo, TAU } from './util.js';
+import { gridGeo, flip } from './shapes.js';
 import { NODES, SEGS, GRAPH, ROADS, AREAS, LANDMARKS, LAKE, ORANGE_STALLS, CHAI, METRO, METRO_STATIONS, WORLD, nodeWidth, nearestRoad, areaAt, inLake } from './map.js';
 import { facadeAtlas, roadTexture, groundTexture, pavingTexture, SignAtlas, textPlate } from './textures.js';
 
@@ -175,6 +176,8 @@ const G = {
   cyl6: new THREE.CylinderGeometry(0.5, 0.5, 1, 7),
   cone: new THREE.ConeGeometry(0.5, 1, 12),
   sph: new THREE.SphereGeometry(0.5, 10, 8),
+  fruit: new THREE.SphereGeometry(0.5, 12, 8),
+  rim: new THREE.TorusGeometry(0.34, 0.045, 8, 26),
   sphLo: new THREE.SphereGeometry(0.5, 7, 5),
   trunk: new THREE.CylinderGeometry(0.16, 0.3, 1, 6, 1, true),
 };
@@ -270,7 +273,7 @@ export class City {
       c.add(G.cylLo, mat(x, 3.5, z, 0, 0, 0, 0.16, 7, 0.16), '#4a5560');
       c.add(G.cylLo, mat(x, 0.25, z, 0, 0, 0, 0.36, 0.5, 0.36), '#3b444c');
       c.add(G.box, mat(x + ox * 0.5, 6.95, z + oz * 0.5, 0, ang, 0, 0.12, 0.12, 1.4), '#4a5560');
-      c.add(G.box, mat(x + ox, 6.85, z + oz, 0, ang, 0, 0.45, 0.2, 0.75), '#fff4d0');
+      c.add(G.sph, mat(x + ox, 6.86, z + oz, 0, ang, 0, 0.5, 0.26, 0.85), '#fff4d0');
       this.col.addCircle(x, z, 0.25, 7, 'lamp');
     }
   }
@@ -522,16 +525,23 @@ export class City {
     this.signQuad(c.s, mat(x, 0, z, 0, ang + Math.PI, 0), 0, 3.1, 0.06, w, h, uv);
     this.col.addCircle(x + ca * (-w / 2 + 0.3), z - sa * (-w / 2 + 0.3), 0.2, 3); this.col.addCircle(x + ca * (w / 2 - 0.3), z - sa * (w / 2 - 0.3), 0.2, 3);
   }
+  // curved cloth canopy: striped barrel roof with a scalloped edge
+  awning(P, w, d, y, rise, cols, stripes = 8) {
+    for (let i = 0; i < stripes; i++) {
+      const x0 = -w / 2 + w * i / stripes, sw = w / stripes; const at = (u, v) => { const p = v * 2 - 1, q = u * 2 - 1; const edge = Math.max(0, Math.abs(p) - 0.86) / 0.14; return new THREE.Vector3(x0 + sw * u, y + rise * Math.pow(Math.max(0, 1 - Math.pow(Math.abs(p), 2.4)), 0.8) - edge * (0.05 + 0.13 * Math.sqrt(1 - q * q)) - 0.05 * Math.sin(Math.PI * v) * (1 - q * q), p * d / 2); };
+      const g = gridGeo(6, 18, at, new THREE.Vector3(x0 + sw / 2, y - 3, 0)); P(g, null, cols[i % cols.length]); P(flip(g.clone()).translate(0, -0.012, 0), null, cols[i % cols.length]);
+    }
+  }
   buildStalls() {
     const uv = this.signs.sign('Nagpur Oranges', 'नागपुरी संत्री · ₹40/kg', 'shop', ['#ff7a1a', '#fff', '#fff6c0']);
     this.stalls = [];
     for (const [x, z, a] of ORANGE_STALLS) {
-      const c = this.chunk(x, z); const M = mat(x, 0, z, 0, a, 0); const P = (g, m, col) => c.p.add(g, M.clone().multiply(m), col);
+      const c = this.chunk(x, z); const M = mat(x, 0, z, 0, a, 0); const P = (g, m, col) => c.p.add(g, m ? M.clone().multiply(m) : M, col);
       P(G.rbox, mat(0, 0.95, 0, 0, 0, 0, 2.6, 0.2, 1.4), '#8a5a35'); P(G.rbox, mat(0, 0.6, 0, 0, 0, 0, 2.4, 0.5, 1.2), '#a8733f');
-      for (const wx of [-0.9, 0.9]) P(G.cyl, mat(wx, 0.38, 0.75, Math.PI / 2, 0, 0, 0.75, 0.12, 0.75), '#3a2a1e');
-      for (const px of [-1.2, 1.2]) for (const pz of [-0.6, 0.6]) P(G.cyl, mat(px, 1.8, pz, 0, 0, 0, 0.07, 1.8, 0.07), '#6b4a30');
-      for (let i = 0; i < 6; i++) P(G.box, mat(-1.25 + i * 0.5 + 0.25, 2.75, 0, 0.12, 0, 0, 0.5, 0.06, 1.7), i % 2 ? '#ffffff' : '#ff7a1a');
-      let k = 0; for (let layer = 0; layer < 3; layer++) for (let ix = -3 + layer; ix <= 3 - layer; ix++) for (let iz = -1 + (layer > 1 ? 1 : 0); iz <= 1 - (layer > 1 ? 1 : 0); iz++) { P(G.sphLo, mat(ix * 0.3, 1.2 + layer * 0.24, iz * 0.3 + (layer % 2) * 0.05, 0, 0, 0, 0.28), (k++ % 5) ? '#ff8a1f' : '#ffa53a'); }
+      for (const wx of [-0.9, 0.9]) for (const wz of [-0.72, 0.72]) { P(G.rim, mat(wx, 0.38, wz), '#3a2a1e'); P(G.sph, mat(wx, 0.38, wz, 0, 0, 0, 0.15, 0.15, 0.16), '#c98a3a'); for (let i = 0; i < 4; i++) P(G.cylLo, mat(wx, 0.38, wz, 0, 0, i * Math.PI / 4, 0.035, 0.68, 0.035), '#a8733f'); }
+      for (const px of [-1.2, 1.2]) for (const pz of [-0.6, 0.6]) P(G.cyl, mat(px, 1.95, pz, 0, 0, 0, 0.07, 2.1, 0.07), '#6b4a30');
+      this.awning(P, 3.0, 1.95, 2.78, 0.36, ['#ff7a1a', '#ffffff']);
+      let k = 0; for (let layer = 0; layer < 3; layer++) for (let ix = -3 + layer; ix <= 3 - layer; ix++) for (let iz = -1 + (layer > 1 ? 1 : 0); iz <= 1 - (layer > 1 ? 1 : 0); iz++) { P(G.fruit, mat(ix * 0.3, 1.2 + layer * 0.24, iz * 0.3 + (layer % 2) * 0.05, 0, 0, 0, 0.28), (k++ % 5) ? '#ff8a1f' : '#ffa53a'); }
       this.signQuad(c.s, M, 0, 2.3, 0.62, 2.4, 0.6, uv); this.signQuad(c.s, M, 0, 2.3, -0.62, 2.4, 0.6, uv, Math.PI);
       this.col.addBox(x, z, 1.35, 0.75, -a, 2.6, 'stall'); this.stalls.push([x, z]);
     }
@@ -539,10 +549,10 @@ export class City {
   buildChai() {
     const uv = this.signs.sign('Chai Tapri', 'चाय · कटिंग ₹10', 'shop', ['#2f6b3a', '#fff', '#ffe14d']);
     for (const [x, z, a] of CHAI) {
-      const c = this.chunk(x, z); const M = mat(x, 0, z, 0, a, 0); const P = (g, m, col) => c.p.add(g, M.clone().multiply(m), col);
+      const c = this.chunk(x, z); const M = mat(x, 0, z, 0, a, 0); const P = (g, m, col) => c.p.add(g, m ? M.clone().multiply(m) : M, col);
       P(G.rbox, mat(0, 0.55, 0, 0, 0, 0, 2.4, 1.1, 1.4), '#2f8f5b'); P(G.box, mat(0, 1.13, 0, 0, 0, 0, 2.5, 0.08, 1.5), '#e8dcc0');
-      for (const px of [-1.15, 1.15]) for (const pz of [-0.65, 0.65]) P(G.cylLo, mat(px, 1.75, pz, 0, 0, 0, 0.07, 1.3, 0.07), '#6b4a30');
-      P(G.rbox, mat(0, 2.45, 0, 0.1, 0, 0, 2.9, 0.12, 1.9), '#c0392b');
+      for (const px of [-1.15, 1.15]) for (const pz of [-0.65, 0.65]) P(G.cylLo, mat(px, 1.85, pz, 0, 0, 0, 0.07, 1.5, 0.07), '#6b4a30');
+      this.awning(P, 2.9, 1.95, 2.52, 0.32, ['#c0392b', '#f3e3c3']);
       P(G.cyl, mat(-0.6, 1.35, 0, 0, 0, 0, 0.35, 0.4, 0.35), '#c9ced3'); P(G.cone, mat(-0.6, 1.62, 0, 0, 0, 0, 0.25, 0.15, 0.25), '#c9ced3'); P(G.cylLo, mat(-0.32, 1.4, 0, 0, 0, Math.PI / 2.6, 0.05, 0.25, 0.05), '#c9ced3');
       for (let i = 0; i < 5; i++) P(G.cylLo, mat(0.2 + i * 0.16, 1.22, 0.3, 0, 0, 0, 0.06, 0.1, 0.06), '#c98a3a');
       for (const bx of [-1.6, 1.8]) P(G.rbox, mat(bx, 0.25, 1.4, 0, 0, 0, 1.4, 0.12, 0.4), '#8a5a3a');
@@ -601,7 +611,7 @@ export class City {
     }
     for (const [x, z, en, dev] of METRO_STATIONS) {
       const line = this.metroLines.find(l => Math.abs((x - l.ax) * l.dz - (z - l.az) * l.dx) < 1); const ang = line ? line.ang : 0;
-      const c = this.chunk(x, z); const M = mat(x, 0, z, 0, ang, 0); const P = (g, m, col) => c.p.add(g, M.clone().multiply(m), col);
+      const c = this.chunk(x, z); const M = mat(x, 0, z, 0, ang, 0); const P = (g, m, col) => c.p.add(g, m ? M.clone().multiply(m) : M, col);
       P(G.rbox, mat(0, 10.4, 0, 0, 0, 0, 22, 1.4, 44), '#e7e1d6'); P(G.rbox, mat(0, 16, 0, 0, 0, 0, 24, 0.6, 46), '#ff7a1a'); P(G.rbox, mat(0, 15.4, 0, 0, 0, 0, 23, 0.6, 45), '#1f8a8a');
       for (const sx of [-10.5, 10.5]) for (const sz of [-20, 0, 20]) P(G.cylLo, mat(sx, 13, sz, 0, 0, 0, 0.5, 5, 0.5), '#9aa1a8');
       for (const sx of [-12.5, 12.5]) for (const sz of [-12, 12]) { P(G.cyl, mat(sx, 5, sz, 0, 0, 0, 1.6, 10, 1.6), '#e7e1d6'); this.col.addCircle(...[x + Math.cos(ang) * sx + Math.sin(ang) * sz, z - Math.sin(ang) * sx + Math.cos(ang) * sz], 0.9, 10); }
