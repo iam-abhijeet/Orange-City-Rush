@@ -247,7 +247,7 @@ The heaviest case is a view filled with road: 220 to 283 ms on Medium, 300 to 34
 
 **Not tested:** real iPhone or PC FPS and memory, how the skies look on a real iPhone, touch on a real phone, full 3-minute rounds.
 
-## Step 10: soft shadows (built, waiting for approval)
+## Step 10: soft shadows (approved)
 
 **Changed**
 - Shadow edges are crisp at the foot of an object and get softer the further the shadow falls (percentage-closer soft shadows, `js/shade.js`).
