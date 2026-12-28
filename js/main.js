@@ -53,7 +53,7 @@ class Game {
   // ---------------- scene ----------------
   setMood(key) { // sky, sunlight or moonlight, soft light and haze all change together
     const M = MOODS[key] || MOODS.evening; this.mood = MOODS[key] ? key : 'evening'; const soft = this.skyDome.use(this.mood);
-    this.horizon.copy(M.fog); this.scene.fog.color.copy(M.fog); this.particles.setMood(this.mood); this.sun.color.copy(M.light); this.sun.intensity = M.power;
+    this.horizon.copy(M.fog); this.scene.fog.color.copy(M.fog); this.particles.setMood(this.mood); this.post.setMood(this.mood); this.sun.color.copy(M.light); this.sun.intensity = M.power;
     this.hemi.color.setRGB(1, 1, 1).lerp(soft, M.softMix); if (M.night) this.hemi.color.multiply(M.fallback).multiplyScalar(1.4); this.hemi.groundColor.copy(M.ground); this.hemi.intensity = M.soft;
     if (this.city && this.city.mat.sign) this.city.setLamps(); setSoftness(this.sun, this.sun.shadow.camera.right, this.mood); if (this.player) this.placeSun(this.player.x, this.player.z);
     for (const b of document.querySelectorAll('.skyOpt button')) b.classList.toggle('on', b.dataset.sky === this.mood);

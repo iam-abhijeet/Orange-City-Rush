@@ -423,3 +423,43 @@ On foot, without blur, step 14 against step 15 in 4 places at night: Medium 362 
 **Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions. Collision map identical. Loading with the real game loop and switching the sky: 0 errors. Automatic quality with a pretended 24 FPS: beams off, reflections off, blur off, then Low; with a pretended 58 FPS: nothing changes.
 
 **Not tested:** real iPhone or PC FPS, how the blur feels in motion on a real screen, touch on a real phone, full 3-minute rounds.
+
+## Step 16: colour grade (built, waiting for approval)
+
+**Changed**
+- A last pass turns the game colours into film colours (`js/grade.js`), with its own setting for the evening and the night.
+- Bright lamps, neon and headlight pools fade softly towards white instead of turning into flat white patches.
+- More contrast, cooler shadows, warmer highlights, slightly calmer greens.
+- Corners a little darker and a very fine moving film grain.
+- Average brightness stays close to before: evening about 3% darker, night about 1% brighter over 12 views each.
+- On Low quality too, so the look does not jump when automatic quality steps down.
+
+**Not changed**
+- Score, map, buttons and menus are not graded.
+- No black film bars, because they would take away playing area.
+- The grade cannot be switched off in the menu.
+
+**Benchmark** (1280x720, software rendering on a cloud CPU with no graphics card)
+
+Grade switched off and on in turn, median frame ms, 2 places, evening and night averaged:
+
+| Quality | ms off / on | FPS off / on |
+|---|---|---|
+| Low (phone) | 133 / 150 (+13%) | 7.5 / 6.7 |
+| Medium (phone) | 323 / 319 (no measurable difference) | 3.1 / 3.1 |
+| High (PC) | 500 / 466 (no measurable difference) | 2.0 / 2.1 |
+
+On Low the picture now needs one extra pass on phones, which it did not have before. The other two already had that pass.
+
+**All 16 steps together**, first version against now, evening, 4 places, average frame ms:
+
+| Quality | Before step 1 | After step 16 |
+|---|---|---|
+| Medium (phone) | 225 ms, 4.4 FPS | 394 ms, 2.5 FPS (+75%) |
+| High (PC) | 315 ms, 3.2 FPS | 477 ms, 2.1 FPS (+51%) |
+
+So the game is clearly heavier than it was. Whether a real phone still holds 60 FPS is not known and has to be tried on a phone. If it does not, automatic quality switches off beams, reflections and blur in that order, then lowers the quality. On phones the quality itself only goes down below 27 FPS.
+
+**Tests:** the same 20 automated drives (45 game-seconds each, without drawing): 0 errors, 0 broken positions. Collision map identical. Loading with the real game loop and switching the sky: 0 errors. Automatic quality order unchanged.
+
+**Not tested:** real iPhone or PC FPS and memory, how the colours look on a phone screen, touch on a real phone, full 3-minute rounds. The game has no online host or join, so 4-player play was not tested.
