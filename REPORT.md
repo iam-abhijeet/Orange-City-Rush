@@ -60,7 +60,7 @@ Trees, lamps and stalls stay where they were; the collision map is identical bef
 
 **Still to come:** the bulbs are plain bright colours. They start to glow in step 11 (bloom).
 
-## Step 3: texture mapping (built, waiting for approval)
+## Step 3: texture mapping (approved 28 Dec 2026)
 
 **Changed** (all textures are painted in code in `js/surfaces.js`, nothing to download)
 - Road: cracked asphalt, tar repair patches, oil stains, wheel tracks, dusty edges and chipped lane paint. Junctions have their own asphalt, so the old stretched streaks are gone.
