@@ -190,7 +190,7 @@ The heaviest case is a view filled with road: 220 to 283 ms on Medium, 300 to 34
 
 **Not tested:** real iPhone or PC FPS and memory, touch on a real phone, full 3-minute rounds.
 
-## Step 8: ambient occlusion (built, waiting for approval)
+## Step 8: ambient occlusion (approved)
 
 **Changed**
 - Soft dark patches lie under vehicles, each nearby tyre, people, trees, lamps, stalls, pillars and buildings (`js/contact.js`). They are worked out by formula and drawn with instancing: one draw call for things that stand still, one for things that move.
