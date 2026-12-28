@@ -216,7 +216,7 @@ The heaviest case is a view filled with road: 220 to 283 ms on Medium, 300 to 34
 
 **Not tested:** real iPhone or PC FPS and memory, touch on a real phone, full 3-minute rounds.
 
-## Step 9: HDRI sky (built, waiting for approval)
+## Step 9: HDRI sky (approved)
 
 **Changed**
 - Two skies: **Monsoon evening** (rain clouds with a sunset behind them, the default) and **Moonlit night** (moon, stars, thin clouds). They replace the plain orange sky and the round clay clouds.
@@ -226,7 +226,7 @@ The heaviest case is a view filled with road: 220 to 283 ms on Medium, 300 to 34
 
 **Fixed on the way**
 - On Medium and Low quality (what phones use) a big flat disc with a jagged edge covered the middle of the sky, because the sky was further away than the view distance. This was there before the graphics upgrade. The sky is now always drawn at the far edge.
-- While the city was loading, the game loop threw an error on every frame. This came in with step 2 and is on the live site until this step is pushed. The game started normally afterwards.
+- While the city was loading, the game loop threw an error on every frame. This came in with step 2 and was on the live site until this step. The game started normally afterwards.
 - The two riders on the choosing screen stood 16 cm deep in the footpath.
 
 **Not changed**
